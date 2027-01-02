@@ -38,8 +38,9 @@ enum {
 
 typedef struct term {
   unsigned kind;
-  unsigned slot;
-  unsigned value;
+  unsigned slot RWS_AT_MOST(RWS_STRING_KEYS - 1); /* writer only, strings have the most slots */
+  unsigned value; /* a string row or a level indicator */
+  unsigned levels RWS_AT_MOST(MAX_LEVELS); /* only for a contrast */
   const rws_source* key;
   double contrast[MAX_LEVELS];
 } term;
@@ -47,12 +48,16 @@ typedef struct term {
 typedef struct linear {
   term terms[MAX_TERMS];
   double beta[MAX_TERMS];
-  unsigned count;
+  unsigned count RWS_AT_MOST(MAX_TERMS);
   bool fused;
 } linear;
 
+RWS_TAKES(out, count) RWS_TAKES(work, RWS_PRODUCT_WORK + count * terms)
+RWS_REQUIRES(terms <= MAX_TERMS)
+RWS_REQUIRES(count <= BAND && first + count <= R_XLEN_T_MAX)
 static bool band(
   const linear* p,
+  unsigned terms,
   const rws_derived* h,
   size_t first,
   size_t count,
@@ -60,38 +65,54 @@ static bool band(
   double* work
 ) {
   double* matrix = work + RWS_PRODUCT_WORK;
-  for (unsigned j = 0; j < p->count; j++) {
+  for (unsigned j = 0; j < terms; j++) {
     const term* t = p->terms + j;
     double* x = matrix + j * count;
     if (t->kind == INTERCEPT) {
       for (size_t i = 0; i < count; i++)
         x[i] = 1;
     } else if (t->kind == STRING || t->kind == SELECTED_STRING) {
+      size_t rows = t->key->bytes / sizeof(SEXP);
+      if (t->value >= rows)
+        rws_corrupt("invalid prediction string row");
       const SEXP* strings = (const SEXP*) t->key->data;
-      for (size_t i = 0; i < count; i++) {
-        size_t row = t->kind == STRING ? first + i : h->map.index[first + i];
-        x[i] = strings[row] == strings[t->value];
+      SEXP match = strings[t->value];
+      if (t->kind == STRING) {
+        if (first + count > rows)
+          rws_corrupt("invalid prediction string length");
+        for (size_t i = 0; i < count; i++)
+          x[i] = strings[first + i] == match;
+      } else {
+        if (first + count > h->map.rows || h->map.source_rows > rows)
+          rws_corrupt("invalid prediction string length");
+        for (size_t i = 0; i < count; i++)
+          x[i] = strings[h->map.index[first + i]] == match;
       }
     } else if (t->key->width == 4) {
+      if (first + count > t->key->bytes / sizeof(int32_t))
+        rws_corrupt("invalid prediction source length");
       const int32_t* values = (const int32_t*) t->key->data + first;
       if (t->kind >= CONTRAST) {
         for (size_t i = 0; i < count; i++) {
           unsigned code = (unsigned) values[i];
-          x[i] = code && code <= t->value ? t->contrast[code - 1] : 0;
+          x[i] = code && code <= t->levels ? t->contrast[code - 1] : 0;
         }
       } else {
         for (size_t i = 0; i < count; i++)
           x[i] = t->kind >= LEVEL ? values[i] == (int32_t) t->value : values[i];
       }
     } else {
+      if (first + count > t->key->bytes / sizeof(double))
+        rws_corrupt("invalid prediction source length");
       memcpy(x, (const double*) t->key->data + first, count * sizeof(double));
     }
   }
 
   rws_product m = {
-    .source = matrix, .width = 8, .rows = count, .terms = p->count,
+    .width = 8, .rows = count, .terms = terms,
     .columns = 1, .factor = p->beta, .fused = p->fused
   };
+  m.source = matrix;
   return rws_product_rows(&m, 0, count, out, count, work);
 }
 
@@ -104,14 +125,14 @@ static void read_term(rws_reader* r, term* t, size_t n)
   if (t->kind == INTERCEPT)
     return;
 
-  t->slot = rws_get_u8(r);
+  unsigned slot = rws_get_u8(r);
   if (!h || t->kind > MAPPED_CONTRAST)
     rws_corrupt("invalid prediction term");
 
   if (t->kind == STRING || t->kind == SELECTED_STRING) {
-    if (t->slot >= h->strings_kept)
+    if (slot >= h->strings_kept)
       rws_corrupt("invalid prediction string source");
-    t->key = h->strings + t->slot;
+    t->key = h->strings + slot;
     if (t->kind == STRING ? t->key->rows != n : (h->map.rows != n || h->map.source_rows != t->key->rows))
       rws_corrupt("invalid prediction string length");
     uint64_t row = rws_get_varint(r);
@@ -122,48 +143,51 @@ static void read_term(rws_reader* r, term* t, size_t n)
   }
 
   bool mapped = t->kind == MAPPED_NUMBER || t->kind == MAPPED_LEVEL || t->kind == MAPPED_CONTRAST;
-  if (t->slot >= (mapped ? h->mapped_kept : h->kept))
+  if (slot >= (mapped ? h->mapped_kept : h->kept))
     rws_corrupt("invalid prediction source");
-  t->key = (mapped ? h->mapped : h->keys) + t->slot;
+  t->key = (mapped ? h->mapped : h->keys) + slot;
   if (t->key->rows != n || t->key->bytes != n * t->key->width)
     rws_corrupt("invalid prediction source length");
   if (t->kind >= LEVEL) {
     uint64_t level = rws_get_varint(r);
     if (!level || level > INT32_MAX || t->key->width != 4)
       rws_corrupt("invalid prediction level");
-    t->value = (unsigned) level;
     if (t->kind >= CONTRAST) {
       if (level < 2 || level > MAX_LEVELS)
         rws_corrupt("invalid prediction contrast");
-      rws_get_bytes(r, t->contrast, t->value * sizeof(double));
+      t->levels = (unsigned) level;
+      rws_get_bytes(r, t->contrast, t->levels * sizeof(double));
+    } else {
+      t->value = (unsigned) level;
     }
   }
 }
 
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
 void rws_read_prediction(rws_reader* r, double* data, size_t n)
 {
   SEXP plan = PROTECT(Rf_allocVector(RAWSXP, sizeof(linear)));
   linear* p = (linear*) RAW(plan);
   unsigned fused = rws_get_u8(r);
-  p->count = rws_get_u8(r);
-  if (fused > 1 || !p->count || p->count > MAX_TERMS)
+  unsigned terms = rws_get_u8(r);
+  if (fused > 1 || !terms || terms > MAX_TERMS)
     rws_corrupt("invalid linear prediction header");
   p->fused = fused != 0;
   bool source = false;
-  for (unsigned j = 0; j < p->count; j++) {
+  for (unsigned j = 0; j < terms; j++) {
     RWS_TRUSTED("the derived keys stay as long as the histories");
     read_term(r, p->terms + j, n);
     source = source || p->terms[j].kind != INTERCEPT;
   }
   if (!source)
     rws_corrupt("missing prediction source");
-  rws_get_bytes(r, p->beta, p->count * sizeof(double));
+  rws_get_bytes(r, p->beta, terms * sizeof(double));
 
-  SEXP space = PROTECT(Rf_allocVector(REALSXP, RWS_PRODUCT_WORK + BAND * p->count));
+  SEXP space = PROTECT(Rf_allocVector(REALSXP, RWS_PRODUCT_WORK + BAND * terms));
   for (size_t first = 0; first < n; first += BAND) {
     size_t count = n - first < BAND ? n - first : BAND;
-    RWS_NEED_EXACT(r, band(p, r->histories.derived, first, count, data + first, REAL(space)));
-    r->unpolled += count * p->count;
+    RWS_NEED_EXACT(r, band(p, terms, r->histories.derived, first, count, data + first, REAL(space)));
+    r->unpolled += count * terms;
     rws_reader_poll(r);
   }
   UNPROTECT(2);
@@ -230,7 +254,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
     return;
 
   R_xlen_t n = XLENGTH(values);
-  const double* data = DATAPTR_RO(values);
+  const double* data = REAL(values);
   if (!n || n > MAX_TERMS || XLENGTH(labels) != n || noted(w, data, labels, n))
     return;
 
@@ -416,10 +440,13 @@ static unsigned degree(const char* suffix)
     return 2;
   if (!strcmp(suffix, ".C"))
     return 3;
+  RWS_TRUSTED_BOUND(RWS_ROOM(suffix) >= 1, "a string ends with a null byte");
   if (suffix[0] != '^')
     return 0;
+  RWS_TRUSTED_BOUND(RWS_ROOM(suffix) >= 2, "the null byte comes after one that is not");
   unsigned d = 0;
   for (const char* c = suffix + 1; *c; c++) {
+    RWS_TRUSTED_BOUND(RWS_ROOM(c) >= 2, "the null byte comes after one that is not");
     if (*c < '0' || *c > '9' || d >= MAX_LEVELS)
       return 0;
     d = 10 * d + (unsigned) (*c - '0');
@@ -450,7 +477,7 @@ static bool factor_term(search* s, term* t, SEXP levels, const char* suffix, siz
     poly->levels = n;
   }
   t->kind = CONTRAST;
-  t->value = n;
+  t->levels = n;
   memcpy(t->contrast, poly->values + d * n, n * sizeof(double));
   return true;
 }
@@ -470,6 +497,7 @@ static bool find_term(
 
   size_t total = (size_t) LENGTH(label);
   for (R_xlen_t i = 0; i < XLENGTH(names) && s->left; i++) {
+    RWS_BOUND(i < MAX_COLUMNS);
     SEXP name = STRING_ELT(names, i);
     size_t length = (size_t) LENGTH(name);
     if (!length || length > total || !same_text(s, CHAR(label), CHAR(name), length))
@@ -543,6 +571,7 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
   return true;
 }
 
+RWS_TAKES(data, n) RWS_REQUIRES(n >= 16)
 static bool matches(rws_writer* w, const linear* p, const double* data, size_t n)
 {
   double* out = rws_writer_scratch(w, (RWS_PRODUCT_WORK + BAND * (1 + p->count)) * sizeof(double));
@@ -550,7 +579,7 @@ static bool matches(rws_writer* w, const linear* p, const double* data, size_t n
     size_t count = n - first < BAND ? n - first : BAND;
     if (!first)
       count = 16;
-    if (!band(p, w->histories.derived, first, count, out, out + BAND) ||
+    if (!band(p, p->count, w->histories.derived, first, count, out, out + BAND) ||
         memcmp(out, data + first, count * sizeof(double)))
       return false;
     for (size_t i = 0; i < count; i++) {
@@ -589,7 +618,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     bool source = false;
     polynomials* poly = rws_writer_scratch(w, sizeof(polynomials));
     poly->levels = 0;
-    const double* coefficients = DATAPTR_RO(values);
+    const double* coefficients = REAL(values);
     for (R_xlen_t j = 0; j < XLENGTH(values); j++) {
       SEXP label = STRING_ELT(labels, j);
       if (label == NA_STRING || !isfinite(coefficients[j]))
@@ -610,7 +639,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     size_t cost = 32 + 15 * p->count;
     for (unsigned k = 0; k < p->count; k++) {
       if (p->terms[k].kind >= CONTRAST)
-        cost += p->terms[k].value * sizeof(double);
+        cost += p->terms[k].levels * sizeof(double);
     }
     /* A losing trial measured every ordinary block. Only a cheaper
        candidate could now win, whichever rounding matches. */
@@ -654,12 +683,13 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n)
       rws_add_feature(&w->versions, RWS_VERSION_STRING_ROWS);
     if (t->kind != INTERCEPT)
       rws_put_u8(w, (uint8_t) t->slot);
-    if (t->kind >= LEVEL)
-      rws_put_varint(w, t->value);
     if (t->kind >= CONTRAST) {
+      rws_put_varint(w, t->levels);
       rws_category(w, RWS_STAT_numeric);
-      rws_put_bytes(w, t->contrast, t->value * sizeof(double));
+      rws_put_bytes(w, t->contrast, t->levels * sizeof(double));
       rws_category(w, RWS_STAT_metadata);
+    } else if (t->kind >= LEVEL) {
+      rws_put_varint(w, t->value);
     }
   }
   rws_category(w, RWS_STAT_numeric);

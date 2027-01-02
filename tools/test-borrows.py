@@ -193,6 +193,39 @@ char* f(rws_writer* w) {
   return p;
 }
 """,
+    "two replacements of the same field": """
+void f(rws_writer* w) {
+  char* first = w->buffer;
+  w->buffer = malloc(8);
+  char* second = w->buffer;
+  w->buffer = malloc(16);
+  free(first);
+  second[0] = 1;
+  free(second);
+  w->buffer[0] = 2;
+  second[0] = 3; //! writes through a pointer into rws_writer.buffer
+}
+""",
+    "a table that frees the old keys after publishing the new ones": """
+static void replace_keys(table* t) {
+  int* keys = t->keys;
+  int* ids = t->ids;
+  t->keys = malloc(16 * sizeof(int));
+  t->ids = t->keys + 8;
+  int* fresh = t->ids;
+  fresh[0] = ids[0];
+  free(keys);
+  fresh[1] = 1;
+  ids[0] = 2; //! writes through a pointer into table.keys
+}
+void f(rws_writer* w) {
+  int* old = insert(&w->table, 1);
+  int* other = insert(&w->other, 1);
+  replace_keys(&w->table);
+  other[0] = 1;
+  old[0] = 2; //! after replace_keys()
+}
+""",
     "a function that returns what it freed": """
 char* f(rws_writer* w) {
   char* p = w->buffer;
@@ -631,6 +664,24 @@ char f(rws_writer* w) {
   through(&v); //! passes to through(), which uses it, a pointer into rws_writer.scratch
   fresh(&v, w);
   return first(&v);
+}
+""",
+    "a slice returned through a local layout and kept by the caller": """
+typedef struct layout { char* base; char* other; } layout;
+typedef struct view { char* data; } view;
+static char* slice(const layout* l) { return l->base + 1; }
+static char* carve(const layout* l) { return slice(l); }
+static void divide(view* v, char* base, char* other) {
+  layout l = { base, other };
+  v->data = carve(&l);
+}
+void f(rws_writer* w) {
+  view v;
+  divide(&v, scratch(w, 8), w->aside);
+  free(w->aside);
+  v.data[0] = 1;
+  scratch(w, 9);
+  v.data[0] = 2; //! writes through a pointer into rws_writer.scratch
 }
 """,
     "a pointer that is out of date once the function that gave it is done": """

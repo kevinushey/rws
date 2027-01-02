@@ -26,6 +26,20 @@ test_that("years and days reproduce the dates, attributes, aliases and later str
   expect_identical(Encoding(out[[2]]), Encoding(x))
 })
 
+test_that("month lookup covers every day of a common year and a leap year", {
+  scope_envvars(compression_switches)
+  days <- format(as.Date("1999-01-01") + 0:730)
+  dates <- fixture_dates()
+  timestamps <- fixture_timestamps()
+  dates[seq_along(days)] <- days
+  timestamps[seq_along(days)] <- paste(days, "12:34:56")
+  values <- list(dates, timestamps)
+  bytes <- rws_serialize(values, "compact")
+  expect_true(has_feature(bytes, "dates"))
+  expect_true(has_feature(bytes, "timestamps"))
+  expect_identical(rws_unserialize(bytes), values)
+})
+
 test_that("the reader releases the year table before reading attributes of dates", {
   scope_envvars(compression_switches)
   skip_if(is.na(Cstack_info()[["current"]]), "C stack usage is unknown")

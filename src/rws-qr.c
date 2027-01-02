@@ -113,6 +113,7 @@
 #define RWS_QR_KEEPS_SCALES 0x08
 
 /* The reader runs up to this many steps on every element. */
+RWS_ENSURES_IF_TRUE(columns >= 1 && columns <= RWS_QR_MAX_COLUMNS && columns < rows)
 static bool valid_shape(uint64_t rows, uint64_t columns)
 {
   return columns >= 1 && columns <= RWS_QR_MAX_COLUMNS && rows > columns;
@@ -120,7 +121,9 @@ static bool valid_shape(uint64_t rows, uint64_t columns)
 
 /* ---- columns of the model matrix that are looked up ---- */
 
-size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
+RWS_TAKES(strings, n) RWS_TAKES(integers, n) RWS_TAKES(codes, n)
+RWS_RETURNS_AT_MOST(RWS_QR_LEVELS)
+static size_t number_codes(const SEXP* strings, const int* integers, size_t n, uint8_t* codes)
 {
   /* at most a quarter full */
   enum { BITS = 10, SLOTS = 1 << BITS };
@@ -129,8 +132,6 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
   size_t count = 0;
 
   /* R has one string of each spelling and encoding. No key is zero. */
-  const SEXP* strings = TYPEOF(x) == STRSXP ? STRING_PTR_RO(x) : NULL;
-  const int* integers = TYPEOF(x) == STRSXP ? NULL : DATAPTR_RO(x);
   for (size_t i = 0; i < n; i++) {
     uint64_t key = strings != NULL ? (uint64_t) (uintptr_t) strings[i] :
                                      UINT64_C(1) << 32 | (uint32_t) integers[i];
@@ -149,11 +150,30 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
   return count;
 }
 
-/* The column that has the value in 'table' of each element's code. */
-static void look_up(double* restrict x, const uint8_t* restrict codes, size_t n, const double* restrict table)
+size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
 {
-  for (size_t i = 0; i < n; i++)
+  if (TYPEOF(x) == STRSXP)
+    return number_codes(STRING_PTR_RO(x), NULL, n, codes);
+  const int* integers = TYPEOF(x) == INTSXP ? INTEGER(x) : LOGICAL(x);
+  return number_codes(NULL, integers, n, codes);
+}
+
+/* The column that has the value in 'table' of each element's code. */
+RWS_TAKES(x, n) RWS_TAKES(codes, n) RWS_TAKES(table, levels)
+static void look_up(
+  double* restrict x,
+  const uint8_t* restrict codes,
+  size_t n,
+  const double* restrict table
+  RWS_GHOST(, size_t levels)
+) {
+  for (size_t i = 0; i < n; i++) {
+    RWS_TRUSTED_BOUND(
+      levels >= RWS_QR_LEVELS || codes[i] < levels,
+      "a reader's codes are those that rws_code_vector() numbered from 0, and it compared their count with this"
+    );
     x[i] = table[codes[i]];
+  }
 }
 
 /* ---- the steps, as both sides run them ---- */
@@ -296,6 +316,7 @@ static bool has_fma(void)
   return has_avx() && (cpu_features() & (1u << 12)) != 0;
 }
 #else
+RWS_TAKES(y, n) RWS_TAKES(x, n)
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
 {
   size_t i = 0;
@@ -307,6 +328,7 @@ static void axpy_fused(double* restrict y, const double* restrict x, double t, s
     y[i] = fma(t, x[i], y[i]);
 }
 
+RWS_TAKES(y, n) RWS_TAKES(x, 3 * stride + n) RWS_TAKES(t, 4)
 static void axpy4_fused(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
 {
   const double* x0 = x;
@@ -583,6 +605,7 @@ static double soft_fma(double x, double y, double z)
 }
 
 SOFT_APART
+RWS_TAKES(y, n) RWS_TAKES(x, n)
 static void axpy_fused_soft(double* restrict y, const double* restrict x, double t, size_t n)
 {
   for (size_t i = 0; i < n; i++)
@@ -590,6 +613,7 @@ static void axpy_fused_soft(double* restrict y, const double* restrict x, double
 }
 
 SOFT_APART
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 static double dot_fused_soft(const double* x, const double* y, size_t n, double sum)
 {
   for (size_t i = 0; i < n; i++)
@@ -608,6 +632,7 @@ static double dot_fused_soft(const double* x, const double* y, size_t n, double 
 #elif defined(__GNUC__)
 __attribute__((optimize("fp-contract=off")))
 #endif
+RWS_TAKES(y, n) RWS_TAKES(x, n)
 static void axpy_separate(double* restrict y, const double* restrict x, double t, size_t n)
 {
   double product[256];
@@ -640,6 +665,7 @@ static void axpy_separate(double* restrict y, const double* restrict x, double t
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
 #endif
+RWS_TAKES(y, n) RWS_TAKES(x, 3 * stride + n) RWS_TAKES(t, 4)
 static void axpy4_separate(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
 {
   const double* x0 = x;
@@ -715,6 +741,7 @@ typedef double (*dot_fn)(const double* x, const double* y, size_t n, double sum)
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
 #endif
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 static double dot_separate(const double* x, const double* y, size_t n, double sum)
 {
   double product[256];
@@ -752,6 +779,7 @@ static double dot_fused_target(const double* x, const double* y, size_t n, doubl
   return sum;
 }
 #else
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 static double dot_fused(const double* x, const double* y, size_t n, double sum)
 {
   for (size_t i = 0; i < n; i++)
@@ -1007,6 +1035,7 @@ bool rws_qr_takes_avx(void)
  * leaves, with a rounding after each. Each case has a loop of its own,
  * since a division that changes nothing still takes its time.
  */
+RWS_TAKES(to, count) RWS_REQUIRES(term < m->terms && first <= m->rows && count <= m->rows - first)
 static void centred_column(const rws_product* m, size_t term, size_t first, size_t count, double* restrict to)
 {
   size_t start = term * m->rows + first;
@@ -1043,7 +1072,8 @@ static bool exact_centring(void)
     source[i] = four;
 
   double center = one, scale = ten;
-  rws_product m = { .source = source, .width = 8, .rows = count, .terms = 1, .center = &center, .scale = &scale };
+  rws_product m = { .width = 8, .rows = count, .terms = 1, .center = &center, .scale = &scale };
+  m.source = source;
   centred_column(&m, 0, 0, count, to);
   for (size_t i = 0; i < count; i++) {
     if (to[i] != 0.3)
@@ -1085,6 +1115,10 @@ bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* 
  * model matrix: 'count' rows starting 'first' rows down. 'columns' is the
  * first such row of column 0, and each later column is 'stride' doubles on.
  */
+RWS_TAKES(a, count) RWS_TAKES(t, k)
+RWS_REQUIRES(from <= k && k <= RWS_QR_MAX_COLUMNS)
+RWS_REQUIRES(first <= stride && count <= stride - first)
+RWS_TAKES(columns, k * stride)
 static void replay_steps(
   double* a,
   size_t first,
@@ -1106,6 +1140,8 @@ static void replay_steps(
 }
 
 /* Steps 'from' to k-1 on every row, a block of rows at a time. */
+RWS_TAKES(a, count) RWS_TAKES(t, k) RWS_REQUIRES(k <= RWS_QR_MAX_COLUMNS && count <= stride)
+RWS_TAKES(columns, k * stride)
 static void replay_rows(
   double* a,
   size_t count,
@@ -1125,6 +1161,8 @@ static void replay_rows(
   }
 }
 
+RWS_TAKES(a, count) RWS_TAKES(t, k) RWS_REQUIRES(k <= RWS_QR_MAX_COLUMNS && count <= stride)
+RWS_TAKES(columns, k * stride)
 static void replay_column(
   double* a,
   size_t count,
@@ -1156,28 +1194,30 @@ static inline bool same_double(double replayed, double stored)
 
 /* ---- reader ---- */
 
-size_t rws_qr_shape(rws_reader* r, size_t* rows)
+size_t rws_qr_shape(rws_reader* r, rws_matrix_dimensions* shape)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
   if (!valid_shape(nr, nc) || nr > (uint64_t) R_XLEN_T_MAX / nc)
     rws_corrupt("invalid QR matrix dimensions");
 
-  *rows = (size_t) nr;
+  shape->rows = (size_t) nr;
+  shape->columns = (size_t) nc;
   return (size_t) (nr * nc);
 }
 
 /* 'n' doubles written as a vector's are: after their count, or as a row
    dictionary of one column. */
+RWS_TAKES(out, n) RWS_REQUIRES(n > 0)
 static void read_doubles(rws_reader* r, double* out, size_t n)
 {
   uint64_t length = rws_get_varint(r);
   if (length == RWS_MATRIX_MARKER) {
-    size_t rows, distinct;
+    rws_matrix_dimensions shape;
     if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) ||
-        rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
+        rws_matrix_shape(r, &shape, 8) != n || shape.rows != n)
       rws_corrupt("invalid QR matrix scales");
-    rws_read_matrix(r, (uint8_t*) out, n, 8, rows, distinct);
+    rws_read_matrix(r, (uint8_t*) out, n, 8, shape.rows, shape.columns, shape.distinct);
     return;
   }
 
@@ -1200,6 +1240,7 @@ static SEXP enclosing_element(rws_reader* r, uint64_t at)
 }
 
 /* rws_code_vector() of a column of 'frame', which has to have 'n' elements. */
+RWS_TAKES(codes, n)
 static size_t read_codes(SEXP frame, uint64_t column, size_t n, uint8_t* codes)
 {
   SEXP x = column < (uint64_t) XLENGTH(frame) ? VECTOR_ELT(frame, (R_xlen_t) column) : R_NilValue;
@@ -1209,9 +1250,8 @@ static size_t read_codes(SEXP frame, uint64_t column, size_t n, uint8_t* codes)
   return rws_code_vector(x, n, codes);
 }
 
-void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
+void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p)
 {
-  size_t p = n / rows;
   size_t below = rows - p;
   uint8_t flags = rws_get_u8(r);
   uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
@@ -1272,15 +1312,15 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   double* product = NULL;
   if (flags & (RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES)) {
     rws_keep_qr(&r->kept_qr, rows, p, flags & RWS_QR_PRODUCT, flags & RWS_QR_KEEPS_SCALES);
+    product = r->kept_qr.product;
     if (flags & RWS_QR_KEEPS_SCALES)
       memcpy(r->kept_qr.scales, scale, below * 8);
-    if (flags & RWS_QR_PRODUCT) {
+    if (product != NULL)
       rws_get_bytes(r, multipliers, p * 8);
-      product = r->kept_qr.product;
-    }
   }
 
   const double* values = REAL(values_);
+  size_t value_at = 0, scalar_at = 0;
   uint64_t coded = UINT64_MAX; /* the column of the frame that 'codes_' is of */
   size_t distinct = 0;         /* and how many different values it has */
   for (size_t k = 0; k < p; k++) {
@@ -1295,6 +1335,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     }
 
     if (kinds[k] == RWS_QR_LOOKED_UP) {
+      if (n_lookups == 0 || value_at > n_values || levels[k] > n_values - value_at)
+        rws_corrupt("invalid QR matrix lookup");
       if (coded != sources[k]) {
         distinct = read_codes(frame, sources[k], rows, RAW(codes_));
         coded = sources[k];
@@ -1302,8 +1344,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       }
       if (distinct != levels[k])
         rws_corrupt("invalid QR matrix lookup");
-      look_up(column, RAW(codes_), rows, values);
-      values += levels[k];
+      look_up(column, RAW(codes_), rows, values + value_at RWS_GHOST(, levels[k]));
+      value_at += levels[k];
     } else {
       rws_get_bytes(r, column, rows * 8);
     }
@@ -1324,8 +1366,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       for (size_t i = 0; i < below; i++)
         a[i] *= scale[i];
     }
-    replay_column(a, below, data + p, rows, k, scalars, 1.0 / -column[k], loops);
-    scalars += k;
+    if (scalar_at > n_scalars || k > n_scalars - scalar_at)
+      rws_corrupt("invalid QR matrix scalars");
+    replay_column(a, below, data + p, rows, k, scalars + scalar_at, 1.0 / -column[k], loops);
+    scalar_at += k;
 
     uint64_t count = rws_get_varint(r);
     if (count > below)
@@ -1347,7 +1391,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
-  if (rws_hash_bytes(data, n * sizeof(double)) != expected)
+  if (rws_hash_bytes(data, rows * p * sizeof(double)) != expected)
     rws_not_restored(r, "a QR matrix");
 }
 
@@ -1436,42 +1480,54 @@ static bool decisive(size_t fewer, size_t more, size_t n)
 /* What the plan keeps from the trial to the write: other trials run in
    between, in the writer's scratch space. */
 typedef struct qr_plan {
-  size_t rows, columns;
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
+  size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows) RWS_WHERE(columns < rows);
   bool fused, scaled;
-  uint8_t* kinds RWS_POINTS_INSIDE; /* per column */
-  uint8_t* matched RWS_POINTS_INSIDE; /* per column: whether its replay got every row right */
-  double* aux RWS_POINTS_INSIDE; /* per column: the leading element of its reflection */
-  double* reciprocal RWS_POINTS_INSIDE; /* per column: what its last step multiplies by, or 0 */
-  double* scalars RWS_POINTS_INSIDE; /* column k's are the k from scalars + k * columns */
-  double* product RWS_POINTS_INSIDE; /* column k of Q R as multiples of the reflections: the k + 1
+  uint8_t* kinds RWS_POINTS_INSIDE RWS_HAS(columns); /* per column */
+  uint8_t* matched RWS_POINTS_INSIDE RWS_HAS(columns); /* per column: whether its replay got every row right */
+  double* aux RWS_POINTS_INSIDE RWS_HAS(columns); /* per column: the leading element of its reflection */
+  double* reciprocal RWS_POINTS_INSIDE RWS_HAS(columns); /* per column: what its last step multiplies by, or 0 */
+  double* scalars RWS_POINTS_INSIDE RWS_HAS(columns * columns); /* column k's are the k from scalars + k * columns */
+  double* product RWS_POINTS_INSIDE RWS_HAS(columns * columns); /* column k of Q R as multiples of the reflections: the k + 1
                          from product + k * columns, once the trial has wanted them */
-  double* scale RWS_POINTS_INSIDE; /* if scaled, per row: about right for the first p, which only
+  double* scale RWS_POINTS_INSIDE RWS_HAS(rows); /* if scaled, per row: about right for the first p, which only
                          model_column() divides by, and exact below them. While
                          the trial counts its votes, the least that gives each
                          row below: see row_scales(). */
-  double* values RWS_POINTS_INSIDE; /* RWS_QR_LEVELS per column: what each code stands for in one that is looked up */
-  uint8_t* source RWS_POINTS_INSIDE; /* per column: which of the factors of rws_model it is looked up in */
+  double* values RWS_POINTS_INSIDE RWS_HAS(columns * RWS_QR_LEVELS); /* what each code means in a lookup */
+  uint8_t* source RWS_POINTS_INSIDE RWS_HAS(columns) RWS_ELEMENTS_BELOW(RWS_QR_FACTORS); /* per column: which of the factors of rws_model it is looked up in */
 } qr_plan;
+
+#define PLAN_DOUBLES(rows, columns) ((columns) * (2 + 2 * (columns) + RWS_QR_LEVELS) + (rows))
 
 static size_t plan_size(size_t rows, size_t columns)
 {
-  return sizeof(qr_plan) + (columns * (2 + 2 * columns + RWS_QR_LEVELS) + rows) * sizeof(double) + 3 * columns;
+  return sizeof(qr_plan) + PLAN_DOUBLES(rows, columns) * sizeof(double) + 3 * columns;
 }
 
+RWS_GHOST(enum { QR_PLAN_BYTES = sizeof(qr_plan) };)
+RWS_CONSTANT(QR_PLAN_BYTES)
+RWS_TAKES(space, RWS_VALUE(QR_PLAN_BYTES) + PLAN_DOUBLES(rows, columns) * 8 + 3 * columns)
+RWS_REQUIRES(columns <= RWS_QR_MAX_COLUMNS && columns < rows && rows <= R_XLEN_T_MAX)
+RWS_ENSURES(result->rows == rows && result->columns == columns)
 static qr_plan* plan_at(void* space, size_t rows, size_t columns)
 {
   qr_plan* plan = space;
   plan->rows = rows;
   plan->columns = columns;
-  plan->aux = (double*) (plan + 1);
-  plan->reciprocal = plan->aux + columns;
-  plan->scalars = plan->reciprocal + columns;
-  plan->product = plan->scalars + columns * columns;
-  plan->scale = plan->product + columns * columns;
-  plan->values = plan->scale + rows;
-  plan->kinds = (uint8_t*) (plan->values + columns * RWS_QR_LEVELS);
-  plan->matched = plan->kinds + columns;
-  plan->source = plan->matched + columns;
+  double* numbers = (double*) (plan + 1);
+  plan->aux = numbers;
+  plan->reciprocal = numbers + columns;
+  numbers += 2 * columns;
+  plan->scalars = numbers;
+  plan->product = numbers + columns * columns;
+  numbers += 2 * columns * columns;
+  plan->scale = numbers;
+  plan->values = numbers + rows;
+  uint8_t* types = (uint8_t*) (numbers + rows + columns * RWS_QR_LEVELS);
+  plan->kinds = types;
+  plan->matched = types + columns;
+  plan->source = types + 2 * columns;
   return plan;
 }
 
@@ -1482,6 +1538,7 @@ static qr_plan* plan_at(void* space, size_t rows, size_t columns)
  * and that length gives the element that was kept. Returns false for a
  * matrix that this rules out, most of them within a few rows.
  */
+RWS_TAKES(qr, rows * columns) RWS_TAKES(aux, columns) RWS_REQUIRES(columns <= rows)
 static bool reflections(const double* qr, size_t rows, size_t columns, double* aux)
 {
   for (size_t k = 0; k < columns; k++) {
@@ -1525,6 +1582,8 @@ static void add_dots(const double* x, const double* columns, size_t stride, size
 }
 
 /* out += times[l] * column l, for each l < k. */
+RWS_TAKES(out, n) RWS_TAKES(times, k) RWS_TAKES(columns, (k - 1) * stride + n)
+RWS_REQUIRES(k > 0 && k <= RWS_QR_MAX_COLUMNS && n <= stride)
 static void add_columns(double* restrict out, const double* columns, size_t stride, size_t n, size_t k, const double* times)
 {
   for (size_t first = 0; first < n; first += STEP_ROWS) {
@@ -1569,6 +1628,8 @@ static void add_columns(double* restrict out, const double* columns, size_t stri
  * Those are kept in 'cross', where v[l] . v[m] is at [m * columns + l] for
  * l < m, and has to hold the columns before k.
  */
+RWS_TAKES(qr, rows * columns) RWS_TAKES(aux, columns) RWS_TAKES(cross, columns * columns) RWS_TAKES(c, columns)
+RWS_REQUIRES(k < columns && columns <= RWS_QR_MAX_COLUMNS && columns < rows)
 static void product_multiples(const double* qr, size_t rows, size_t columns, const double* aux, size_t k,
                               double* cross, double* c)
 {
@@ -1596,6 +1657,8 @@ static void product_multiples(const double* qr, size_t rows, size_t columns, con
 }
 
 /* Column k of Q R, the matrix that was factored, to within rounding. */
+RWS_TAKES(qr, plan->rows * plan->columns) RWS_TAKES(out, plan->rows)
+RWS_REQUIRES(k < plan->columns && plan->columns <= RWS_QR_MAX_COLUMNS && plan->columns < plan->rows)
 static void product_column(const double* qr, const qr_plan* plan, size_t k, double* out)
 {
   size_t rows = plan->rows, columns = plan->columns;
@@ -1636,6 +1699,7 @@ static inline double nearest_whole(double x)
    no reader goes by them, Q R can be far off there, where a row of little
    weight leaves little to tell its reflection by, and whole numbers of
    the same power pack with the rest. */
+RWS_TAKES(x, before + n)
 static bool snap(double* x, size_t before, size_t n)
 {
   double largest = 0;
@@ -1682,6 +1746,7 @@ static double step_ulps(double x, int steps)
  * 'high' get the least and the greatest. Returns false if some row has
  * none, or a scale of zero.
  */
+RWS_TAKES(stored, n) RWS_TAKES(low, n) RWS_TAKES(high, n)
 static bool row_scales(const double* stored, size_t n, double reciprocal, double* low, double* high)
 {
   for (size_t i = 0; i < n; i++) {
@@ -1714,9 +1779,9 @@ static bool row_scales(const double* stored, size_t n, double reciprocal, double
  */
 typedef struct least_squares {
   size_t rows, columns;
-  double* f;    /* rows by columns: R above each column's row, its reflection from there down */
-  double* tau;  /* per column, or 0 for none */
-  size_t* at;   /* per column: the row its reflection starts at */
+  double* f RWS_HAS(rows * columns);    /* rows by columns: R above each column's row, its reflection from there down */
+  double* tau RWS_HAS(columns);  /* per column, or 0 for none */
+  size_t* at RWS_HAS(columns);   /* per column: the row its reflection starts at */
 } least_squares;
 
 static void factor(least_squares* s)
@@ -1761,6 +1826,7 @@ static void factor(least_squares* s)
 }
 
 /* The t that brings the first k columns nearest to b, which is used up. */
+RWS_TAKES(b, s->rows) RWS_TAKES(t, k) RWS_REQUIRES(k <= s->columns)
 static void solve(const least_squares* s, size_t k, double* b, double* t)
 {
   size_t rows = s->rows;
@@ -1770,6 +1836,7 @@ static void solve(const least_squares* s, size_t k, double* b, double* t)
 
     const double* v = s->f + j * rows;
     size_t at = s->at[j];
+    RWS_TRUSTED_BOUND(at < rows, "factor() left the tau at 0 of a column that has no row to start at");
     double dot = b[at];
     for (size_t i = at + 1; i < rows; i++)
       dot += v[i] * b[i];
@@ -1785,6 +1852,7 @@ static void solve(const least_squares* s, size_t k, double* b, double* t)
       continue;
 
     size_t at = s->at[j];
+    RWS_TRUSTED_BOUND(at < rows, "factor() left the tau at 0 of a column that has no row to start at");
     double value = b[at];
     for (size_t c = j + 1; c < k; c++)
       value -= s->f[c * rows + at] * t[c];
@@ -1794,12 +1862,28 @@ static void solve(const least_squares* s, size_t k, double* b, double* t)
   }
 }
 
+/* Polynomial contrasts for each factor of the model. */
+typedef struct qr_contrasts {
+  bool computed[RWS_QR_FACTORS];
+  double* values[RWS_QR_FACTORS];
+  double* fitting; /* see rws_polynomial_contrasts() */
+} qr_contrasts;
+
+/* The diagonal elements that pinned_scalars() keeps from column to
+   column, separately for each rounding of the steps. */
+typedef struct qr_diagonals {
+  double* kept[2];
+  size_t count[2]; /* how many leading columns have their element */
+} qr_diagonals;
+
 /* The working space of a trial or a write: in the writer's scratch space,
    so not held across another trial. */
 typedef struct qr_work {
-  size_t rows, columns, below;
-  const double* qr;
-  const double* lower;  /* the first row below the first p of column 0 */
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
+  size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows) RWS_WHERE(columns < rows);
+  size_t below RWS_WHERE(below == rows - columns);
+  const double* qr RWS_HAS(rows * columns);
+  const double* lower RWS_HAS(rows * columns - columns);  /* the first row below the first p of column 0 */
   step_loops fused;
   step_loops separate;
   dot_fn fused_dot;
@@ -1808,61 +1892,63 @@ typedef struct qr_work {
   rws_prediction matrix; /* what predicts the matrix as a vector */
   const rws_model* model; /* what its columns can be looked up in, or NULL */
 
-  double* product;      /* rows: a column of the model matrix */
-  double* a;            /* below: a replayed column; in a trial every row, for pinned_scalars() first */
-  double* square;       /* columns by columns: the first p rows, then the scalars */
-  double* cross;        /* columns by columns, in a trial: see product_multiples() */
-  size_t n_products;    /* how many leading columns the plan has the multiples of */
-  double* high;         /* below: the greatest scale of each row; the plan's have the least until the votes are in */
-  int16_t* votes;       /* below: columns that the greatest suits better, less those the least does.
+  double* product RWS_HAS(rows);              /* a column of the model matrix */
+  RWS_GHOST(size_t replay_room;)
+  double* a RWS_HAS(replay_room);             /* replay below, or every row for pinned_scalars() in a trial */
+  double* square RWS_HAS(columns * columns);  /* the first p rows, then the scalars */
+  double* cross RWS_HAS(columns * columns);   /* in a trial: see product_multiples() */
+  size_t n_products RWS_AT_MOST(columns); /* leading columns whose multiples the plan has */
+  double* high RWS_HAS(below);         /* greatest scales; the plan holds the least until the votes are in */
+  int16_t* votes RWS_HAS(below);       /* below: columns that the greatest suits better, less those the least does.
                            Until the trial counts them, the rows that take_sample() marks. */
 
-  /* polynomial contrasts, for each factor of 'model': see find_polynomial() */
-  bool computed[RWS_QR_FACTORS];       /* whether 'polynomials' has them yet */
-  double* polynomials[RWS_QR_FACTORS];
-  double* fitting;      /* see rws_polynomial_contrasts() */
+  qr_contrasts contrasts;
   bool contrast;        /* whether the column at hand was taken for one */
   unsigned last_factor; /* see find_lookup() */
-
-  /* what pinned_scalars() keeps from column to column, for each way of
-     rounding a step: [0] rounds twice, [1] once */
-  double* kept[2];      /* columns: the element each reflection keeps on its diagonal */
-  size_t n_kept[2];     /* how many leading columns have it */
+  qr_diagonals diagonal;
 
   /* what pinned_scalars() works with: per step of a column */
-  double* top;          /* the first p rows of the column, as steps leave them */
-  double* first;        /* the least scalar that leaves its row above the diagonal as stored */
-  double* last;         /* the greatest */
-  double* tried;        /* scalars */
-  double* tried_first;  /* their runs */
-  double* tried_last;
+  double* top RWS_HAS(columns);          /* the first p rows of the column, as steps leave them */
+  double* first RWS_HAS(columns);        /* the least scalar that leaves its row above the diagonal as stored */
+  double* last RWS_HAS(columns);         /* the greatest */
+  double* tried RWS_HAS(columns);        /* scalars */
+  double* tried_first RWS_HAS(columns);  /* their runs */
+  double* tried_last RWS_HAS(columns);
 
   /* sampled rows, whose scales are certain */
-  size_t n_sample;       /* how many to spread, until take_sample() counts them and the heavy ones */
-  size_t* sample;       /* their rows */
-  double* sampled;      /* n_sample by columns: the QR matrix at those rows */
-  double* z;            /* n_sample: the column of the model matrix */
-  double* b;            /* n_sample */
-  double* trial;        /* n_sample: a replayed column */
-  double* best;         /* columns: scalars */
-  double* delta;        /* columns */
-  double* last_t;       /* columns: the scalars of the round before */
-  double* next_t;       /* columns */
-  least_squares squares;
-  bool factored;        /* whether 'squares' has the sample: see find_scalars() */
+  size_t sample_room RWS_AT_MOST(SAMPLE_ROWS + RWS_QR_MAX_COLUMNS); /* rows to spread and room for one heavy row per column */
+  size_t n_sample RWS_AT_MOST(sample_room);
+  size_t* sample RWS_HAS(sample_room) RWS_ELEMENTS_BELOW(below);
+  double* sampled RWS_HAS(sample_room * columns); /* n_sample by columns: the QR matrix at those rows */
+  double* z RWS_HAS(sample_room);                 /* the column of the model matrix */
+  double* b RWS_HAS(sample_room);
+  double* trial RWS_HAS(sample_room);             /* a replayed column */
+  double* best RWS_HAS(columns);                  /* scalars */
+  double* delta RWS_HAS(columns);
+  double* last_t RWS_HAS(columns);                /* the scalars of the round before */
+  double* next_t RWS_HAS(columns);
+
+  /* Space for the factorization of the sampled rows, shared by all columns. */
+  double* f RWS_HAS(sample_room * columns);
+  double* tau RWS_HAS(columns);
+  size_t* at RWS_HAS(columns);
+  bool factored;
 
   /* rows of the sample that scalars are settled on */
-  size_t n_settle;
-  size_t* settle;       /* their places in the sample */
-  double* settled;      /* 2 * SETTLE_ROWS by columns */
-  double* state;        /* 2 * SETTLE_ROWS: the column before a step */
-  double* target;       /* 2 * SETTLE_ROWS */
+  size_t* settle RWS_HAS(2 * SETTLE_ROWS);       /* their places in the sample */
+  double* settled RWS_HAS(2 * SETTLE_ROWS * columns);      /* 2 * SETTLE_ROWS by columns */
+  double* state RWS_HAS(2 * SETTLE_ROWS);        /* 2 * SETTLE_ROWS: the column before a step */
+  double* target RWS_HAS(2 * SETTLE_ROWS);       /* 2 * SETTLE_ROWS */
   double steps_left;    /* of SETTLE_WORK */
 } qr_work;
+
+/* No function that is given the working space changes its shape. */
+#define KEEPS_SHAPE RWS_PRESERVES(work, rows) RWS_PRESERVES(work, columns) RWS_PRESERVES(work, below)
 
 /* each column adds or takes at most one vote of a row */
 typedef char votes_fit[RWS_QR_MAX_COLUMNS <= INT16_MAX ? 1 : -1];
 
+RWS_RETURNS_AT_MOST(SAMPLE_ROWS)
 static size_t sample_rows(size_t below, size_t columns)
 {
   size_t limit = SAMPLE_VALUES / columns;
@@ -1871,65 +1957,89 @@ static size_t sample_rows(size_t below, size_t columns)
   return below < limit ? below : limit;
 }
 
-/* Where 'count' elements of 'size' bytes go in the space at 'base', after
-   the '*used' bytes taken so far; NULL while the space is being measured. */
-static void* carve(uint8_t* base, size_t* used, size_t count, size_t size)
+/* Measure with a NULL base, then lay out the same slices in that much
+   scratch space. Neither pass may wrap the byte count. */
+typedef struct qr_layout {
+  size_t room;
+  uint8_t* base RWS_HAS(room);
+  size_t used;
+} qr_layout;
+
+RWS_RETURNS(bytes)
+static void* scratch_slice(const qr_layout* layout, size_t used, size_t bytes)
 {
-  void* out = base == NULL ? NULL : base + *used;
-  *used += count * size;
-  return out;
+  if (used > layout->room || bytes > layout->room - used)
+    rws_error("rws: internal error: inconsistent QR workspace size");
+  return layout->base + used;
+}
+
+RWS_RETURNS(count * size) RWS_RETURNS_NEW
+static void* carve(qr_layout* layout, size_t count, size_t size)
+{
+  size_t used = layout->used;
+  uint8_t* base = layout->base;
+  if (count > (SIZE_MAX - used) / size)
+    rws_error("rws: internal error: oversized QR workspace");
+  size_t bytes = count * size;
+  layout->used = used + bytes;
+  return base == NULL ? NULL : scratch_slice(layout, used, bytes);
 }
 
 /* Lay the working space out at 'base' and return its size: doubles first,
    then what is narrower, so that each is aligned. A write needs only the
    first three; a trial searches as well. */
-static size_t work_layout(qr_work* work, uint8_t* base, bool search)
+RWS_TAKES(base, room)
+RWS_ENSURES(search == 0 || work->replay_room == work->rows)
+RWS_PRESERVES(work, rows) RWS_PRESERVES(work, columns) RWS_PRESERVES(work, below)
+static size_t work_layout(qr_work* work, uint8_t* base, size_t room, bool search)
 {
   size_t columns = work->columns, below = work->below;
-  size_t sample = search ? work->n_sample + columns : 0;
-  size_t settle = search ? 2 * SETTLE_ROWS : 0;
-  size_t used = 0;
-  work->product = carve(base, &used, work->rows, sizeof(double));
-  work->a = carve(base, &used, search ? work->rows : below, sizeof(double));
-  work->square = carve(base, &used, columns * columns, sizeof(double));
+  size_t sample = work->sample_room;
+  size_t settle = 2 * SETTLE_ROWS;
+  qr_layout layout = { room, base, 0 };
+  work->product = carve(&layout, work->rows, sizeof(double));
+  size_t replay = search ? work->rows : below;
+  RWS_GHOST(work->replay_room = replay;)
+  work->a = carve(&layout, replay, sizeof(double));
+  work->square = carve(&layout, columns * columns, sizeof(double));
   if (!search)
-    return used;
+    return layout.used;
 
-  work->cross = carve(base, &used, columns * columns, sizeof(double));
-  work->high = carve(base, &used, below, sizeof(double));
-  work->sampled = carve(base, &used, sample * columns, sizeof(double));
-  work->z = carve(base, &used, sample, sizeof(double));
-  work->b = carve(base, &used, sample, sizeof(double));
-  work->trial = carve(base, &used, sample, sizeof(double));
-  work->best = carve(base, &used, columns, sizeof(double));
-  work->delta = carve(base, &used, columns, sizeof(double));
-  work->last_t = carve(base, &used, columns, sizeof(double));
-  work->next_t = carve(base, &used, columns, sizeof(double));
-  work->kept[0] = carve(base, &used, columns, sizeof(double));
-  work->kept[1] = carve(base, &used, columns, sizeof(double));
-  work->top = carve(base, &used, columns, sizeof(double));
-  work->first = carve(base, &used, columns, sizeof(double));
-  work->last = carve(base, &used, columns, sizeof(double));
-  work->tried = carve(base, &used, columns, sizeof(double));
-  work->tried_first = carve(base, &used, columns, sizeof(double));
-  work->tried_last = carve(base, &used, columns, sizeof(double));
-  work->squares.f = carve(base, &used, sample * columns, sizeof(double));
-  work->squares.tau = carve(base, &used, columns, sizeof(double));
-  work->settled = carve(base, &used, settle * columns, sizeof(double));
-  work->state = carve(base, &used, settle, sizeof(double));
-  work->target = carve(base, &used, settle, sizeof(double));
+  work->cross = carve(&layout, columns * columns, sizeof(double));
+  work->high = carve(&layout, below, sizeof(double));
+  work->sampled = carve(&layout, sample * columns, sizeof(double));
+  work->z = carve(&layout, sample, sizeof(double));
+  work->b = carve(&layout, sample, sizeof(double));
+  work->trial = carve(&layout, sample, sizeof(double));
+  work->best = carve(&layout, columns, sizeof(double));
+  work->delta = carve(&layout, columns, sizeof(double));
+  work->last_t = carve(&layout, columns, sizeof(double));
+  work->next_t = carve(&layout, columns, sizeof(double));
+  work->diagonal.kept[0] = carve(&layout, columns, sizeof(double));
+  work->diagonal.kept[1] = carve(&layout, columns, sizeof(double));
+  work->top = carve(&layout, columns, sizeof(double));
+  work->first = carve(&layout, columns, sizeof(double));
+  work->last = carve(&layout, columns, sizeof(double));
+  work->tried = carve(&layout, columns, sizeof(double));
+  work->tried_first = carve(&layout, columns, sizeof(double));
+  work->tried_last = carve(&layout, columns, sizeof(double));
+  work->f = carve(&layout, sample * columns, sizeof(double));
+  work->tau = carve(&layout, columns, sizeof(double));
+  work->settled = carve(&layout, settle * columns, sizeof(double));
+  work->state = carve(&layout, settle, sizeof(double));
+  work->target = carve(&layout, settle, sizeof(double));
   size_t most = 0;
   for (unsigned j = 0; work->model != NULL && j < work->model->count; j++) {
     size_t levels = work->model->polynomial[j] ? work->model->levels[j] : 0;
-    work->polynomials[j] = carve(base, &used, levels * levels, sizeof(double));
+    work->contrasts.values[j] = carve(&layout, levels * levels, sizeof(double));
     most = levels > most ? levels : most;
   }
-  work->fitting = carve(base, &used, 2 * most * (most + 2), sizeof(double));
-  work->sample = carve(base, &used, sample, sizeof(size_t));
-  work->squares.at = carve(base, &used, columns, sizeof(size_t));
-  work->settle = carve(base, &used, settle, sizeof(size_t));
-  work->votes = carve(base, &used, below, sizeof(int16_t));
-  return used;
+  work->contrasts.fitting = carve(&layout, 2 * most * (most + 2), sizeof(double));
+  work->sample = carve(&layout, work->sample_room, sizeof(size_t));
+  work->at = carve(&layout, columns, sizeof(size_t));
+  work->settle = carve(&layout, settle, sizeof(size_t));
+  work->votes = carve(&layout, below, sizeof(int16_t));
+  return layout.used;
 }
 
 /* The factors that a reader has when it reads the matrix that is being
@@ -1950,6 +2060,10 @@ static const rws_model* model_factors(const rws_writer* w, size_t rows, size_t c
   return model;
 }
 
+RWS_TAKES(qr, rows * columns) RWS_REQUIRES(columns >= 1 && columns <= RWS_QR_MAX_COLUMNS && columns < rows)
+RWS_REQUIRES(rows <= R_XLEN_T_MAX)
+RWS_ENSURES(work->columns == columns && work->rows == rows && work->below == rows - columns)
+RWS_ENSURES(search == 0 || work->replay_room == rows)
 static void work_at(
   qr_work* work,
   rws_writer* w,
@@ -1959,35 +2073,42 @@ static void work_at(
   size_t columns,
   bool search
 ) {
-  memset(work, 0, sizeof(*work));
-  work->rows = rows;
-  work->columns = columns;
-  work->below = rows - columns;
-  work->w = w;
-  work->matrix = *matrix;
-  work->model = model_factors(w, rows, columns);
-  work->qr = qr;
-  work->lower = qr + columns;
+  size_t below = rows - columns;
+  size_t sample = 0;
   if (search) {
     /* With few weights the sample can miss the rows that tell two
        scalars apart. The first column below the first p rows gives
        the scales of an intercept, up to a multiplier. Where it has
        many values, halve the budget for least squares. At 256 columns
        this still leaves the four rows per column take_sample() needs. */
-    work->n_sample = sample_rows(work->below, columns);
+    sample = sample_rows(below, columns);
     size_t half = SAMPLE_VALUES / 2 / columns;
-    size_t n = work->below < RWS_MATRIX_MAX_ROWS ? work->below : RWS_MATRIX_MAX_ROWS;
-    if (work->n_sample > half && !rws_few_rows((const uint8_t*) work->lower, n, n, sizeof(double)))
-      work->n_sample = half;
+    size_t n = below < RWS_MATRIX_MAX_ROWS ? below : RWS_MATRIX_MAX_ROWS;
+    if (sample > half && !rws_few_rows((const uint8_t*) (qr + columns), n, n, sizeof(double)))
+      sample = half;
   }
+
+  memset(work, 0, sizeof(*work));
+  work->rows = rows;
+  work->columns = columns;
+  work->below = below;
+  work->sample_room = sample + columns;
+  work->n_sample = sample;
+  work->w = w;
+  work->matrix = *matrix;
+  work->model = model_factors(w, rows, columns);
+  work->qr = qr;
+  work->lower = qr + columns;
   exact_loops(true, &work->fused);
   exact_loops(false, &work->separate);
   work->fused_dot = fused_dots();
-  work_layout(work, rws_writer_scratch(w, work_layout(work, NULL, search)), search);
+  size_t room = work_layout(work, NULL, 0, search);
+  work_layout(work, rws_writer_scratch(w, room), room, search);
 }
 
 /* How many of 'count' rows a replay of steps 'from' to k-1 on 'state'
    gets wrong, giving up once that is more than 'limit'. */
+RWS_TAKES(state, count) RWS_TAKES(stored, count) RWS_TAKES(t, k)
 static size_t differing(
   const double* state,
   const double* stored,
@@ -2018,6 +2139,8 @@ static size_t differing(
  * the rows of the sample that still do, and as many spread over the rest,
  * which keep a move from fixing some rows at the cost of others.
  */
+RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
@@ -2223,11 +2346,14 @@ static bool pin_scalar(
  * the rows in 'top'. Returns false if a step leaves nothing that is
  * stored.
  */
+RWS_TAKES(t, k) RWS_TAKES(first, k) RWS_TAKES(last, k)
+RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* first, double* last,
                       size_t moved, double value)
 {
   size_t rows = work->rows, p = work->columns;
-  const double* kept = work->kept[fused];
+  const double* kept = work->diagonal.kept[fused];
   step_loops loops = fused ? work->fused : work->separate;
   double* top = work->top;
   memcpy(top, work->product, p * sizeof(double));
@@ -2244,8 +2370,10 @@ static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* fi
 
 /* How many rows below the first p the scalars 't' of column k get wrong,
    of every one, from the column of the model matrix in 'product'. */
+RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns && k < plan->columns)
 static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, step_loops loops, const double* t)
 {
+  RWS_BOUND(RWS_ROOM(work->qr + k * work->rows) >= work->rows * 8);
   return differing(work->product + work->columns, work->lower + k * work->rows, work->below, work->lower,
                    work->rows, 0, k, t, plan->reciprocal[k], loops, SIZE_MAX);
 }
@@ -2256,6 +2384,8 @@ static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, 
  * after it pinned again, and keep whatever gets fewer sampled rows wrong
  * than 'wrong' does. Returns how many the scalars that are kept get wrong.
  */
+RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, double* t, size_t wrong)
 {
   size_t n = work->n_sample;
@@ -2338,6 +2468,9 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
  * miss them all. With 'misses' NULL, accept only an exact replay on the
  * first try, leaving the search and the kept elements alone on failure.
  */
+RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns && k < plan->columns)
+RWS_REQUIRES(work->replay_room == work->rows)
+KEEPS_SHAPE
 static size_t pinned_scalars(
   qr_work* work,
   const qr_plan* plan,
@@ -2346,12 +2479,12 @@ static size_t pinned_scalars(
   double* t,
   size_t* misses
 ) {
-  if (work->n_kept[fused] < k)
+  if (work->diagonal.count[fused] < k)
     return SIZE_MAX;
 
   size_t rows = work->rows, p = work->columns;
   double* a = work->a;
-  const double* kept = work->kept[fused];
+  const double* kept = work->diagonal.kept[fused];
   step_loops loops = fused ? work->fused : work->separate;
   dot_fn dot = fused ? work->fused_dot : dot_separate;
   memcpy(a, work->product, rows * sizeof(double));
@@ -2384,6 +2517,7 @@ static size_t pinned_scalars(
 
   double reciprocal = plan->reciprocal[k];
   double diagonal = a[k];
+  RWS_BOUND(RWS_ROOM(work->qr + k * rows) >= rows * 8);
   const double* stored = work->lower + k * rows;
   size_t missed = 0;
   for (size_t i = 0; i < work->below; i++)
@@ -2409,14 +2543,14 @@ static size_t pinned_scalars(
   if (misses != NULL)
     *misses = missed;
   double element = kept_element(diagonal, reciprocal);
-  if (work->n_kept[fused] == k) {
-    work->kept[fused][k] = element;
-    work->n_kept[fused] = k + 1;
+  if (work->diagonal.count[fused] == k) {
+    work->diagonal.kept[fused][k] = element;
+    work->diagonal.count[fused] = k + 1;
   }
   /* column 0 has no steps to round either way */
-  if (k == 0 && work->n_kept[!fused] == 0) {
-    work->kept[!fused][0] = element;
-    work->n_kept[!fused] = 1;
+  if (k == 0 && work->diagonal.count[!fused] == 0) {
+    work->diagonal.kept[!fused][0] = element;
+    work->diagonal.count[!fused] = 1;
   }
   return wrong;
 }
@@ -2434,6 +2568,8 @@ static size_t least_column(rws_writer* w, const double* column, size_t below, si
  * each round leaves, and then single ulps. Returns how many sampled rows
  * the scalars get wrong.
  */
+RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
@@ -2442,17 +2578,16 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
   /* The factorization is the costly part of a trial, and one serves every
      column, so it waits for the first column with steps to find: a
      matrix that only looks like a QR matrix has none. */
+  least_squares squares = { n, work->columns - 1, work->f, work->tau, work->at };
   if (!work->factored && k > 0) {
-    memcpy(work->squares.f, work->sampled, n * (work->columns - 1) * sizeof(double));
-    work->squares.rows = n;
-    work->squares.columns = work->columns - 1;
-    factor(&work->squares);
+    memcpy(squares.f, work->sampled, n * squares.columns * sizeof(double));
+    factor(&squares);
     work->factored = true;
   }
 
   for (size_t i = 0; i < n; i++)
     work->b[i] = stored[i] / reciprocal - work->z[i];
-  solve(&work->squares, k, work->b, t);
+  solve(&squares, k, work->b, t);
 
   size_t fewest = SIZE_MAX;
   for (int round = 0; round < SOLVE_ROUNDS; round++) {
@@ -2471,7 +2606,7 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
     if (wrong == 0 || k == 0)
       break;
 
-    solve(&work->squares, k, work->b, work->delta);
+    solve(&squares, k, work->b, work->delta);
     for (size_t l = 0; l < k; l++)
       work->next_t[l] = t[l] - work->delta[l];
 
@@ -2535,6 +2670,9 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
  * row wrong. Sets 'misses' to how many rows below the first p they get
  * wrong, or to SIZE_MAX where only the sample was counted.
  */
+RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns && k < plan->columns)
+RWS_REQUIRES(work->replay_room == work->rows)
+KEEPS_SHAPE
 static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, size_t* misses)
 {
   size_t pinned = SIZE_MAX;
@@ -2564,6 +2702,8 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
 
 /* Column k of Q R in 'product'. A write has the multiples of each column it
    replays from the trial. */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static void plan_product(qr_work* work, const qr_plan* plan, size_t k)
 {
   if (work->cross != NULL) {
@@ -2587,6 +2727,9 @@ static void plan_product(qr_work* work, const qr_plan* plan, size_t k)
  * near enough to decimals to be taken for them, or the whole is near
  * enough to a vector that the stream holds, which it is then taken to be.
  */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(scale, work->below)
+KEEPS_SHAPE
 static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const double* scale)
 {
   size_t p = work->columns;
@@ -2601,6 +2744,7 @@ static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const dou
   return snap(x, p, work->below) || rws_derived_near(&work->w->histories, work->rows, p, x, x);
 }
 
+RWS_REQUIRES(j < RWS_QR_FACTORS) RWS_RETURNS(work->rows + RWS_POLY_LEVELS)
 static const uint8_t* factor_codes(const qr_work* work, unsigned j)
 {
   return work->w->model_codes + work->model->codes + j * rws_factor_size(work->rows);
@@ -2613,10 +2757,13 @@ static const uint8_t* factor_codes(const qr_work* work, unsigned j)
  * rows, minus the sum of the reflections times R[l,k], diagonal included,
  * often tells zeros from ones. Only an exact replay can confirm the guess.
  */
+RWS_TAKES(t, k) RWS_REQUIRES(work->replay_room == work->rows)
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
 {
   size_t n = work->n_sample;
-  if (work->model == NULL || plan->scaled || work->n_kept[plan->fused] < k || work->below < 2 * n)
+  if (work->model == NULL || plan->scaled || work->diagonal.count[plan->fused] < k || work->below < 2 * n)
     return false;
 
   /* Leave a gap between zeros and ones. The signs here are reversed. */
@@ -2662,7 +2809,7 @@ static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
   double* values = plan->values + k * RWS_QR_LEVELS;
   memset(values, 0, work->model->levels[found] * sizeof(double));
   values[codes[work->columns + work->sample[one]]] = 1;
-  look_up(work->product, codes, work->rows, values);
+  look_up(work->product, codes, work->rows, values RWS_GHOST(, RWS_QR_LEVELS));
   if (pinned_scalars(work, plan, k, plan->fused, t, NULL) != 0)
     return false;
 
@@ -2674,6 +2821,7 @@ static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
 /* Whether each code of factor 'j' has one value in 'x', the first p rows
    aside, and those values. One that only the first p rows have takes the
    first of theirs. */
+RWS_TAKES(x, work->rows) RWS_TAKES(values, RWS_QR_LEVELS) RWS_REQUIRES(j < RWS_QR_FACTORS)
 static bool is_lookup(const qr_work* work, unsigned j, const double* x, double* values)
 {
   const uint8_t* codes = factor_codes(work, j);
@@ -2714,6 +2862,8 @@ static bool is_lookup(const qr_work* work, unsigned j, const double* x, double* 
    rows then take the values of the others, which is what they were: see
    snap(). The columns of a factor follow one another, so the last one that
    had a column is tried first. */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
 {
   unsigned count = work->model == NULL ? 0 : work->model->count;
@@ -2723,7 +2873,7 @@ static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
     if (!is_lookup(work, j, work->product, values))
       continue;
 
-    look_up(work->product, factor_codes(work, j), work->columns, values);
+    look_up(work->product, factor_codes(work, j), work->columns, values RWS_GHOST(, RWS_QR_LEVELS));
     plan->source[k] = (uint8_t) j;
     work->last_factor = j;
     return RWS_QR_LOOKED_UP;
@@ -2734,6 +2884,7 @@ static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
 /* What R's sum() gives for the squares of 'n' doubles. It adds in a long
    double, which on x86-64 has 11 bits more than a double, unless a compiler
    makes them the same: twice the bits then stand in for them. */
+RWS_TAKES(x, n)
 static double sum_of_squares(const double* x, size_t n)
 {
 #if LDBL_MANT_DIG == DBL_MANT_DIG && defined(_M_X64)
@@ -2802,6 +2953,8 @@ void rws_polynomial_contrasts(size_t n, double* out, double* space)
  * column is then taken to be that contrast, and is looked up. One that was
  * computed elsewhere can differ in its last bits, which the replay shows.
  */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
 {
   unsigned count = work->model == NULL ? 0 : work->model->count;
@@ -2812,16 +2965,16 @@ static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
       continue;
 
     size_t levels = work->model->levels[j];
-    if (!work->computed[j]) {
-      rws_polynomial_contrasts(levels, work->polynomials[j], work->fitting);
-      work->computed[j] = true;
+    if (!work->contrasts.computed[j]) {
+      rws_polynomial_contrasts(levels, work->contrasts.values[j], work->contrasts.fitting);
+      work->contrasts.computed[j] = true;
     }
 
     const uint8_t* codes = factor_codes(work, j);
     const uint8_t* integers = codes + work->rows;
     for (size_t degree = 1; degree < levels; degree++) {
       for (size_t code = 0; code < levels; code++)
-        values[code] = work->polynomials[j][integers[code] - 1 + degree * levels];
+        values[code] = work->contrasts.values[j][integers[code] - 1 + degree * levels];
 
       /* they are of length 1 */
       size_t row = work->columns;
@@ -2830,7 +2983,7 @@ static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
       if (row < work->rows)
         continue;
 
-      look_up(work->product, codes, work->rows, values);
+      look_up(work->product, codes, work->rows, values RWS_GHOST(, RWS_QR_LEVELS));
       plan->source[k] = (uint8_t) j;
       work->last_factor = j;
       return true;
@@ -2842,6 +2995,9 @@ static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
 /* Column k of the model matrix in 'product', as model_column() has it or
    find_polynomial(), and what that makes the column: RWS_QR_RAW if neither
    knows it. */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(scale, work->below)
+KEEPS_SHAPE
 static uint8_t known_column(qr_work* work, qr_plan* plan, size_t k, const double* scale)
 {
   work->contrast = false;
@@ -2853,10 +3009,13 @@ static uint8_t known_column(qr_work* work, qr_plan* plan, size_t k, const double
 }
 
 /* model_column() of a column that the trial replayed, as it left it. */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(scale, work->below) RWS_TAKES(values, RWS_QR_LEVELS)
+KEEPS_SHAPE
 static void planned_column(qr_work* work, const qr_plan* plan, size_t k, const double* scale, const double* values)
 {
   if (plan->kinds[k] == RWS_QR_LOOKED_UP)
-    look_up(work->product, factor_codes(work, plan->source[k]), work->rows, values);
+    look_up(work->product, factor_codes(work, plan->source[k]), work->rows, values RWS_GHOST(, RWS_QR_LEVELS));
   /* As the trial found it, from the same bytes and with the same
      arithmetic: no R code runs before the literal ends, which is the
      only thing that could change either. */
@@ -2894,6 +3053,8 @@ static size_t column_cost(qr_work* work, const qr_plan* plan, size_t k, uint8_t 
 
 /* Replay column k from the column of the model matrix in 'product', into
    'a', and return how many rows differ. */
+RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(a, work->below) RWS_TAKES(scale, work->below)
 static size_t replay_plan(const qr_plan* plan, const qr_work* work, size_t k, const double* scale, double* a)
 {
   size_t below = work->below;
@@ -2903,6 +3064,7 @@ static size_t replay_plan(const qr_plan* plan, const qr_work* work, size_t k, co
   replay_column(a, below, work->lower, work->rows, k, plan->scalars + k * plan->columns,
                 plan->reciprocal[k], plan->fused ? work->fused : work->separate);
 
+  RWS_BOUND(RWS_ROOM(work->qr + k * work->rows) >= work->rows * 8);
   const double* stored = work->lower + k * work->rows;
   size_t wrong = 0;
   for (size_t i = 0; i < below; i++)
@@ -2911,6 +3073,7 @@ static size_t replay_plan(const qr_plan* plan, const qr_work* work, size_t k, co
 }
 
 /* The bytes that the corrections of a column take: 'a' is its replay. */
+RWS_TAKES(a, below) RWS_TAKES(stored, below)
 static size_t corrections_size(const double* a, const double* stored, size_t below)
 {
   size_t size = RWS_VARINT_MAX;
@@ -2926,6 +3089,7 @@ static size_t corrections_size(const double* a, const double* stored, size_t bel
 }
 
 /* Whether only one scale gives row 'i', or the matrix has no scales. */
+RWS_TAKES(low, work->below) RWS_REQUIRES(i < work->below)
 static bool certain_row(const qr_work* work, const double* low, size_t i)
 {
   return low == NULL || low[i] == work->high[i];
@@ -2943,11 +3107,13 @@ static bool certain_row(const qr_work* work, const double* low, size_t i)
  * one is taken with its least, as a scalar that is off by a rounding can
  * still be settled.
  */
+RWS_TAKES(low, work->below)
 static void mark_heavy_rows(qr_work* work, const double* low)
 {
   size_t below = work->below;
   memset(work->votes, 0, below * sizeof(int16_t));
   for (size_t l = 0; l < work->columns; l++) {
+    RWS_BOUND(RWS_ROOM(work->qr + l * work->rows) >= work->rows * 8);
     const double* v = work->lower + l * work->rows;
     double most = 0, most_certain = 0;
     size_t heaviest = below, row = below;
@@ -2977,6 +3143,7 @@ static void mark_heavy_rows(qr_work* work, const double* low)
    ones, and others spread evenly over the matrix. With scales, of which
    'low' has the least of each row, the others are rows that have one
    candidate. */
+RWS_TAKES(low, work->below)
 static bool take_sample(qr_work* work, const double* low)
 {
   size_t below = work->below, columns = work->columns;
@@ -3002,6 +3169,7 @@ static bool take_sample(qr_work* work, const double* low)
   work->steps_left = SETTLE_WORK * (double) work->rows * (double) columns * (double) columns;
 
   for (size_t l = 0; l < columns; l++) {
+    RWS_BOUND(RWS_ROOM(work->qr + l * work->rows) >= work->rows * 8);
     const double* column = work->lower + l * work->rows;
     double* out = work->sampled + l * count;
     for (size_t i = 0; i < count; i++)
@@ -3016,6 +3184,8 @@ static bool take_sample(qr_work* work, const double* low)
  * after it are known once each row is divided by its scale, and not as
  * they are. The first column that is one and not the other says which.
  */
+RWS_REQUIRES(work->columns > 0 && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static bool scaled_fit(qr_work* work, qr_plan* plan)
 {
   if (plan->reciprocal[0] == 0)
@@ -3030,6 +3200,7 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
 
   memcpy(plan->scale, work->product, work->columns * sizeof(double));
   double* low = plan->scale + work->columns;
+  RWS_BOUND(RWS_ROOM(work->qr) >= work->rows * 8);
   if (!row_scales(work->lower, work->below, plan->reciprocal[0], low, work->high))
     return false;
 
@@ -3068,6 +3239,8 @@ static bool too_many(const qr_work* work, size_t missed, size_t misses)
 /* The trial of rws_plan_qr(), which clears the writer's prediction and
    puts it back. 'exact' says which ways of rounding a step this machine
    replays exactly: [0] twice, [1] once. */
+RWS_TAKES(exact, 2) RWS_REQUIRES(plan->columns == work->columns && plan->rows == work->rows)
+RWS_REQUIRES(work->columns > 0 && work->replay_room == work->rows)
 static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t rival)
 {
   size_t rows = work->rows, columns = work->columns, below = work->below;
@@ -3124,7 +3297,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int16_t));
-    work->n_kept[0] = work->n_kept[1] = 0;
+    work->diagonal.count[0] = work->diagonal.count[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
       if (rival != SIZE_MAX && k > 0) {
@@ -3400,6 +3573,7 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   return size;
 }
 
+RWS_TAKES(data, n)
 static void put_doubles(rws_writer* w, const double* data, size_t n)
 {
   if (n == 0)
@@ -3413,6 +3587,7 @@ static void put_doubles(rws_writer* w, const double* data, size_t n)
    glm() fit being written, with the multiplier of each column: only if
    every column with one is replayed, as a reader has the model matrix of
    no other. */
+RWS_TAKES(multipliers, columns) RWS_REQUIRES(columns == plan->columns)
 static bool gives_product(
   rws_writer* w,
   const qr_plan* plan,
@@ -3670,10 +3845,10 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
  */
 
 typedef struct fit_matrix {
-  const double* qr;
   size_t rows;
-  const double* aux;
-  size_t steps;
+  size_t steps RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows);
+  const double* qr RWS_HAS(rows * steps);
+  const double* aux RWS_HAS(steps);
 } fit_matrix;
 
 /* The square root that IEEE 754 defines, which lm.wfit() scaled the rows
@@ -3697,6 +3872,8 @@ static inline double fit_root(double x)
 
 /* What the steps start from. Each operation is in a loop of its own, so
    that no compiler makes one of two. */
+RWS_TAKES(x, n) RWS_TAKES(offset, n) RWS_TAKES(weights, n)
+RWS_REQUIRES(n <= XLENGTH(response) && (TYPEOF(response) == INTSXP || TYPEOF(response) == REALSXP))
 static void fit_start(double* x, size_t n, SEXP response, const double* offset, const double* weights)
 {
   if (TYPEOF(response) == INTSXP) {
@@ -3717,6 +3894,7 @@ static void fit_start(double* x, size_t n, SEXP response, const double* offset, 
   }
 }
 
+RWS_TAKES(x, n) RWS_TAKES(weights, n)
 static void fit_unweight(double* x, size_t n, const double* weights)
 {
   for (size_t i = 0; i < n; i++)
@@ -3724,6 +3902,7 @@ static void fit_unweight(double* x, size_t n, const double* weights)
 }
 
 /* Step j on the rows from 'first' up to 'end', of those it works on. */
+RWS_TAKES(x, end) RWS_REQUIRES(end <= m->rows && j < m->steps)
 static void fit_step(double* x, const fit_matrix* m, size_t j, double t, size_t first, size_t end, step_loops loops)
 {
   if (t == 0)
@@ -3741,6 +3920,8 @@ static void fit_step(double* x, const fit_matrix* m, size_t j, double t, size_t 
 
 /* The steps of a loop on the rows from 'first' up to 'end': those of the
    first loop, or with 'back' of the second, which takes them in reverse. */
+RWS_TAKES(x, end) RWS_TAKES(t, m->steps)
+RWS_REQUIRES(first <= end && end <= m->rows)
 static void fit_loop(double* x, const fit_matrix* m, const double* t, bool back, size_t first, size_t end,
                      step_loops loops)
 {
@@ -3766,6 +3947,7 @@ static void fit_loop(double* x, const fit_matrix* m, const double* t, bool back,
    dqrsl leaves them: a block of rows through every step before the next,
    as in replay_rows(). 't' has the scalars of the first loop and then
    those of the second. */
+RWS_TAKES(x, n) RWS_TAKES(t, 2 * m->steps) RWS_REQUIRES(n <= m->rows)
 static void fit_replay(double* x, size_t n, const fit_matrix* m, const double* t, bool residuals, step_loops loops)
 {
   size_t k = m->steps;
@@ -3802,6 +3984,7 @@ SEXP rws_fit_part(rws_reader* r)
 
 /* A writer replays from vectors that are read as such, and asking another
    object for its data can run code. */
+RWS_RETURNS(least)
 static const double* fit_doubles(SEXP x, uint64_t least)
 {
   if (TYPEOF(x) != REALSXP || ALTREP(x) || (uint64_t) XLENGTH(x) < least)
@@ -3829,7 +4012,7 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
   SEXP weights = flags & RWS_FIT_WEIGHTED ? rws_fit_part(r) : NULL;
   SEXP offset = flags & RWS_FIT_OFFSET ? rws_fit_part(r) : NULL;
 
-  fit_matrix m = { fit_doubles(qr, steps * n), n, fit_doubles(aux, steps), (size_t) steps };
+  fit_matrix m = { n, (size_t) steps, fit_doubles(qr, steps * n), fit_doubles(aux, steps) };
   if ((uint64_t) XLENGTH(qr) % n != 0)
     rws_corrupt("invalid fit element");
   if ((TYPEOF(response) != REALSXP && TYPEOF(response) != INTSXP) || ALTREP(response) ||
@@ -3882,6 +4065,7 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
 
 /* The scalar of step j as dqrsl computes it from 'x', with a dot product
    summed in order, as R's own BLAS sums one. */
+RWS_TAKES(x, n) RWS_REQUIRES(j < m->steps && j < n && n <= m->rows)
 static double fit_scalar(const double* x, const fit_matrix* m, size_t j, size_t n, dot_fn dot)
 {
   double sum = dot(&m->aux[j], x + j, 1, 0);
@@ -3894,11 +4078,11 @@ typedef struct fit_trial {
   fit_matrix m;
   size_t n;
   SEXP response;
-  const double* offset;
-  const double* weights;
-  const double* effects;   /* as stored, or NULL */
-  const double* residuals;
-  double* x;               /* n: working space */
+  const double* offset RWS_HAS(n);
+  const double* weights RWS_HAS(n);
+  const double* effects RWS_HAS(n);   /* as stored, or NULL */
+  const double* residuals RWS_HAS(n);
+  double* x RWS_HAS(n);               /* n: working space */
 
   /* What two sums of one dot product can be apart, in whatever order: n
      roundings of products that add up to no more than the length of the
@@ -3907,6 +4091,7 @@ typedef struct fit_trial {
   double tolerance;
 } fit_trial;
 
+RWS_TAKES(x, n) RWS_TAKES(stored, n)
 static bool fit_same(const double* x, const double* stored, size_t n)
 {
   size_t wrong = 0;
@@ -4022,17 +4207,19 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t)
  */
 typedef struct fit_search {
   rws_writer* w;
-  fit_matrix m;     /* the first k rows, and then the sampled ones */
+  size_t n;         /* the first k rows, and then the sampled ones */
+  size_t k RWS_AT_MOST(n) RWS_AT_MOST(RWS_QR_MAX_COLUMNS);
+  const double* aux RWS_HAS(k);
   step_loops loops;
   bool back;        /* whether the loop is the second */
-  double* columns;  /* m.rows by k: the matrix at those rows, which 'm' has */
-  size_t* rows;     /* per row of 'm': which of the fit it is */
-  double* start;    /* what the loop starts from */
-  double* stored;   /* what the fit keeps of what it leaves */
-  double* roots;    /* what that was divided by */
-  double* unit;     /* one over the size of the row */
-  double* x;        /* a replay */
-  double* tried;    /* k: scalars */
+  double* columns RWS_HAS(n * k);  /* n by k: the matrix at those rows */
+  size_t* rows RWS_HAS(n);     /* the row of the fit at each sample position */
+  double* start RWS_HAS(n);    /* what the loop starts from */
+  double* stored RWS_HAS(n);   /* what the fit keeps of what it leaves */
+  double* roots RWS_HAS(n);    /* what that was divided by */
+  double* unit RWS_HAS(n);     /* one over the size of the row */
+  double* x RWS_HAS(n);        /* a replay */
+  double* tried RWS_HAS(k);    /* k: scalars */
   double steps_left;
   bool divided;     /* whether 'roots' counts */
 } fit_search;
@@ -4058,38 +4245,42 @@ static size_t most_corrections(size_t n)
 
 /* Lays the working space out at 'base' and returns its size, as
    work_layout() does. */
-static size_t fit_search_layout(fit_search* s, uint8_t* base, size_t k, size_t sampled)
+RWS_TAKES(base, room) RWS_REQUIRES(k <= RWS_QR_MAX_COLUMNS && sampled <= SAMPLE_ROWS)
+RWS_ENSURES(s->n == k + sampled && s->k == k)
+static size_t fit_search_layout(fit_search* s, uint8_t* base, size_t room, size_t k, size_t sampled)
 {
-  size_t rows = k + sampled, used = 0;
-  s->columns = carve(base, &used, rows * k, sizeof(double));
-  s->start = carve(base, &used, rows, sizeof(double));
-  s->stored = carve(base, &used, rows, sizeof(double));
-  s->roots = carve(base, &used, rows, sizeof(double));
-  s->unit = carve(base, &used, rows, sizeof(double));
-  s->x = carve(base, &used, rows, sizeof(double));
-  s->tried = carve(base, &used, k, sizeof(double));
-  s->rows = carve(base, &used, rows, sizeof(size_t));
-  s->m.qr = s->columns;
-  s->m.rows = rows;
-  s->m.steps = k;
-  return used;
+  qr_layout layout = { room, base, 0 };
+  size_t rows = k + sampled;
+  s->n = rows;
+  s->k = k;
+  s->aux = NULL;
+  s->columns = carve(&layout, rows * k, sizeof(double));
+  s->start = carve(&layout, rows, sizeof(double));
+  s->stored = carve(&layout, rows, sizeof(double));
+  s->roots = carve(&layout, rows, sizeof(double));
+  s->unit = carve(&layout, rows, sizeof(double));
+  s->x = carve(&layout, rows, sizeof(double));
+  s->tried = carve(&layout, k, sizeof(double));
+  s->rows = carve(&layout, rows, sizeof(size_t));
+  return layout.used;
 }
 
 /* Takes the first k rows of the matrix, and 'sampled' more that are spread
    evenly over the rest. */
+RWS_REQUIRES(s->n == s->k + sampled)
 static void fit_sample(fit_search* s, const fit_trial* f, size_t sampled)
 {
-  size_t k = f->m.steps, below = f->n - k;
+  size_t k = s->k, below = f->n - k;
   for (size_t i = 0; i < k; i++)
     s->rows[i] = i;
   for (size_t i = 0; i < sampled; i++)
     s->rows[k + i] = k + (size_t) ((uint64_t) i * below / sampled);
 
   for (size_t j = 0; j < k; j++) {
-    for (size_t i = 0; i < s->m.rows; i++)
-      s->columns[j * s->m.rows + i] = f->m.qr[j * f->n + s->rows[i]];
+    for (size_t i = 0; i < s->n; i++)
+      s->columns[j * s->n + i] = f->m.qr[j * f->n + s->rows[i]];
   }
-  s->m.aux = f->m.aux;
+  s->aux = f->m.aux;
 }
 
 /* Turns to the first loop, or with 'back' to the second, which starts from
@@ -4099,9 +4290,9 @@ static void fit_search_loop(fit_search* s, const fit_trial* f, bool back)
   const double* stored = back ? f->residuals : f->effects;
   s->back = back;
   s->divided = back && f->weights != NULL;
-  for (size_t i = 0; i < s->m.rows; i++) {
+  for (size_t i = 0; i < s->n; i++) {
     size_t row = s->rows[i];
-    s->start[i] = !back ? f->x[row] : i < s->m.steps ? 0 : s->x[i];
+    s->start[i] = !back ? f->x[row] : i < s->k ? 0 : s->x[i];
     s->stored[i] = stored[row];
     s->roots[i] = s->divided ? fit_root(f->weights[row]) : 1;
 
@@ -4114,15 +4305,17 @@ static void fit_search_loop(fit_search* s, const fit_trial* f, bool back)
 /* How far a replay with the scalars 't' is from the rows, each by its own
    size and by FIT_FOREIGN at most, or INFINITY once that is 'limit' or
    more. */
+RWS_TAKES(t, s->k)
 static double fit_distance(fit_search* s, const double* t, double limit)
 {
   double distance = 0;
-  size_t rows = s->m.rows;
+  size_t rows = s->n;
+  fit_matrix m = { rows, s->k, s->columns, s->aux };
   for (size_t first = 0; first < rows; first += STEP_ROWS) {
     size_t end = rows - first < STEP_ROWS ? rows : first + STEP_ROWS;
     memcpy(s->x + first, s->start + first, (end - first) * sizeof(double));
-    fit_loop(s->x, &s->m, t, s->back, first, end, s->loops);
-    s->steps_left -= (double) (end - first) * (double) s->m.steps;
+    fit_loop(s->x, &m, t, s->back, first, end, s->loops);
+    s->steps_left -= (double) (end - first) * (double) s->k;
     if (s->divided) {
       for (size_t i = first; i < end; i++)
         s->x[i] /= s->roots[i];
@@ -4139,22 +4332,24 @@ static double fit_distance(fit_search* s, const double* t, double limit)
 
 /* What the steps leave on row i, one of the first k, if the scalar of step
    i is 'own' and those of the steps before it are in 't'. */
+RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static double fit_left(const fit_search* s, const double* t, size_t i, double own)
 {
-  const double* v = s->m.qr + i;
+  const double* v = s->columns + i;
   double x = s->start[i];
   if (s->back && own != 0)
-    x = row_step(x, s->m.aux[i], own, s->loops);
+    x = row_step(x, s->aux[i], own, s->loops);
   for (size_t l = 0; l < i; l++) {
     size_t j = s->back ? i - 1 - l : l;
     if (t[j] != 0)
-      x = row_step(x, v[j * s->m.rows], t[j], s->loops);
+      x = row_step(x, v[j * s->n], t[j], s->loops);
   }
   if (!s->back && own != 0)
-    x = row_step(x, s->m.aux[i], own, s->loops);
+    x = row_step(x, s->aux[i], own, s->loops);
   return s->divided ? x / s->roots[i] : x;
 }
 
+RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static bool fit_reaches(const fit_search* s, const double* t, size_t i, int64_t key, bool past)
 {
   double left = fit_left(s, t, i, from_ordinal(key));
@@ -4164,6 +4359,7 @@ static bool fit_reaches(const fit_search* s, const double* t, size_t i, int64_t 
 /* The ordinal of the least scalar of step i that leaves its row at what is
    stored or more, or with 'past' at more, looked for up to RUN_REACH places
    or so from 'key'. */
+RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static int64_t fit_bound(const fit_search* s, const double* t, size_t i, int64_t key, bool past)
 {
   int64_t under = key, over = key;
@@ -4200,12 +4396,13 @@ static int64_t fit_bound(const fit_search* s, const double* t, size_t i, int64_t
 /* The run of scalars of step i that leave its row as stored, as ordinals,
    or the two that it falls between where none does. False if the row says
    nothing. */
+RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static bool fit_run(const fit_search* s, const double* t, size_t i, int64_t* first, int64_t* last)
 {
   double center = s->stored[i] * s->roots[i] - s->start[i];
   for (size_t j = 0; j < i; j++)
-    center -= t[j] * s->m.qr[j * s->m.rows + i];
-  center /= s->m.aux[i];
+    center -= t[j] * s->columns[j * s->n + i];
+  center /= s->aux[i];
   if (!isfinite(center))
     return false;
 
@@ -4219,12 +4416,13 @@ static bool fit_run(const fit_search* s, const double* t, size_t i, int64_t* fir
 /* Pins the scalars of the steps from 'from' on, each by its row. One that
    leaves its row as stored stays. Another gives way to the nearest that
    does, and a NaN to the middle of the run. */
+RWS_TAKES(t, s->k)
 static void fit_pin(const fit_search* s, double* t, size_t from)
 {
-  for (size_t i = from; i < s->m.steps; i++) {
+  for (size_t i = from; i < s->k; i++) {
     bool known = t[i] == t[i];
     int64_t first, last;
-    if (s->m.aux[i] == 0) {
+    if (s->aux[i] == 0) {
       t[i] = 0;
     } else if (!known || !same_double(fit_left(s, t, i, t[i]), s->stored[i])) {
       if (!fit_run(s, t, i, &first, &last)) {
@@ -4240,24 +4438,26 @@ static void fit_pin(const fit_search* s, double* t, size_t from)
 /* The scalars that the first k rows give, from those in 't', and how far
    they are from the sampled ones, or INFINITY if those are of another
    vector: one with more rows of other numbers than are corrected. */
+RWS_TAKES(t, s->k)
 static double fit_pinned(fit_search* s, double* t)
 {
   fit_pin(s, t, 0);
-  return fit_distance(s, t, FIT_FOREIGN * (double) (s->m.rows / CORRECTION_SHARE + 1));
+  return fit_distance(s, t, FIT_FOREIGN * (double) (s->n / CORRECTION_SHARE + 1));
 }
 
 /* Moves one scalar at a time along its run, by half of it at first and by
    less each time, for as long as that brings the sampled rows nearer than
    'distance'. Returns how far they are then. */
+RWS_TAKES(t, s->k)
 static double fit_settle(fit_search* s, double* t, double distance)
 {
-  size_t k = s->m.steps;
+  size_t k = s->k;
   bool moved = true;
   while (moved && distance > 0) {
     moved = false;
     for (size_t j = 0; j < k && distance > 0; j++) {
       int64_t first, last;
-      if (s->m.aux[j] == 0 || !fit_run(s, t, j, &first, &last))
+      if (s->aux[j] == 0 || !fit_run(s, t, j, &first, &last))
         continue;
 
       int64_t gap = 1;
@@ -4292,6 +4492,7 @@ static double fit_settle(fit_search* s, double* t, double distance)
    have, for steps that round as 'loops' do. Sets 'distance' to how far they
    are from the effects and from the residuals, or to INFINITY for a vector
    that they are not of. */
+RWS_TAKES(t, 2 * s->k) RWS_TAKES(distance, 2)
 static void fit_find(fit_search* s, const fit_trial* f, step_loops loops, double* t, double* distance)
 {
   s->loops = loops;
@@ -4305,7 +4506,7 @@ static void fit_find(fit_search* s, const fit_trial* f, step_loops loops, double
     /* what the second loop starts from */
     if (!back)
       fit_distance(s, t, INFINITY);
-    t += s->m.steps;
+    t += s->k;
   }
 }
 
@@ -4357,13 +4558,18 @@ static unsigned fit_solve(
     return 0;
 
   size_t n = f->n, k = f->m.steps;
+  if (n > SIZE_MAX / sizeof(double))
+    rws_error("rws: internal error: oversized fit vector");
   size_t sampled = sample_rows(n - k, k);
   fit_search s;
   memset(&s, 0, sizeof(s));
   s.w = w;
   size_t vector = n * sizeof(double);
-  uint8_t* space = rws_writer_scratch(w, vector + fit_search_layout(&s, NULL, k, sampled));
-  fit_search_layout(&s, space + vector, k, sampled);
+  size_t room = fit_search_layout(&s, NULL, 0, k, sampled);
+  if (room > SIZE_MAX - vector)
+    rws_error("rws: internal error: oversized fit workspace");
+  uint8_t* space = rws_writer_scratch(w, vector + room);
+  fit_search_layout(&s, space + vector, room, k, sampled);
   double* x = f->x = (double*) space;
   s.steps_left = FIT_SEARCH_WORK * (double) n;
   fit_sample(&s, f, sampled);
@@ -4388,7 +4594,7 @@ static unsigned fit_solve(
 
   double distance[2][2];
   fit_find(&s, f, loops[best], tried[best], distance[best]);
-  double ulps = DBL_EPSILON * (double) s.m.rows;
+  double ulps = DBL_EPSILON * (double) s.n;
   bool certain = (distance[best][0] == 0 && distance[best][1] == 0) ||
     (distance[best][0] < ulps / 64 && pinned[other] > ulps / 8);
   if (!certain && pinned[other] < INFINITY) {
@@ -4438,7 +4644,7 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
   SEXP offset = fit->parts[RWS_FIT_OFFSETS];
   fit_trial f = {
     w,
-    { DATAPTR_RO(fit->parts[RWS_FIT_QR]), n, DATAPTR_RO(fit->parts[RWS_FIT_AUX]), k },
+    { n, k, DATAPTR_RO(fit->parts[RWS_FIT_QR]), DATAPTR_RO(fit->parts[RWS_FIT_AUX]) },
     n,
     fit->parts[RWS_FIT_RESPONSE],
     offset != NULL ? DATAPTR_RO(offset) : NULL,

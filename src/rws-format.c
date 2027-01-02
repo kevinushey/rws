@@ -165,17 +165,19 @@ rws_header rws_decode_header(rws_reader* r)
    its own variable-length payload verbatim. Only unfiltered blocks can
    use the record, prefix, hex and string-plane codecs. */
 enum { UNFILTERED, ZSTD_ONLY, PACKED, SIZED };
+RWS_CONSTANT(PACKED)
 
 typedef struct counters {
-  unsigned bytes;
-  unsigned blocks;
+  unsigned bytes RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1);
+  unsigned blocks RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1);
 } counters;
 
 typedef struct filter_info {
   unsigned width;
   unsigned layout;
   uint8_t method; /* nonzero for extensions outside the four-bit filter space */
-  rws_feature version; /* zero, the bit of a flag, if every reader has the filter */
+  /* Zero, the bit of a flag, if every reader has the filter. */
+  rws_feature version RWS_AT_MOST(64 * RWS_FEATURE_WORDS - 1);
   counters stats;
 } filter_info;
 
@@ -212,6 +214,16 @@ unsigned rws_filter_width(unsigned filter)
   return filters[filter].width;
 }
 
+static bool column_filter(unsigned filter)
+{
+  return filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8;
+}
+
+static bool prediction_filter(unsigned filter)
+{
+  return filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8;
+}
+
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size)
 {
   const filter_info* info = &filters[chosen->filter];
@@ -227,9 +239,9 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
       count = (counters) COUNTERS(plain);
   } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_ZSTD) {
     count = (counters) COUNTERS(repacked);
-  } else if (info->version == RWS_VERSION_COLUMNS) {
+  } else if (column_filter(chosen->filter)) {
     stats->values[rws_column_stat(chosen->data[0])]++;
-  } else if (info->version == RWS_VERSION_PREDICT) {
+  } else if (prediction_filter(chosen->filter)) {
     stats->values[rws_prediction_stat(chosen->data[0])]++;
   }
 
@@ -265,23 +277,26 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     break;
   }
 
-  rws_feature version = filters[best->filter].version;
-  if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST)
+  unsigned filter = best->filter;
+  rws_feature version = filters[filter].version;
+  bool derived = column_filter(filter) && best->data[0] >= RWS_DERIVED_FIRST;
+  if (derived)
     version = RWS_VERSION_DERIVED;
-  if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
+  if (prediction_filter(filter) && best->data[0] >= RWS_ORDERED_FIRST)
     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
   if (version != 0)
     rws_add_feature(&needed, version);
 
-  if ((best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
-      (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
+  if ((filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
+      (filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     rws_add_feature(&needed, RWS_VERSION_GRID);
-  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
+  if (filter == RWS_FILTER_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
     rws_add_feature(&needed, RWS_VERSION_FLOAT32_STRIDES);
-  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
+  if (filter == RWS_FILTER_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
     rws_add_feature(&needed, RWS_VERSION_FLOAT32_LATTICE);
 
-  if (version == RWS_VERSION_DERIVED) {
+  if (derived) {
+    RWS_BOUND(best->size >= 4);
     uint8_t method = best->data[0] & RWS_DERIVED_METHOD;
     bool sum = method >= RWS_SUMS_FIRST && method < RWS_RECYCLED_FIRST;
     bool recycled = method == RWS_RECYCLED_FIRST;
@@ -309,7 +324,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing)
 {
   const filter_info* info = &filters[chosen->filter];
-  size_t length = (size_t) (rws_encode_varint(header, n) - header);
+  size_t length = rws_write_varint(header, n);
   header[length++] = info->method ? info->method : (uint8_t) (chosen->codec | chosen->filter << 4);
 
   if (info->layout == PACKED) {
@@ -319,7 +334,7 @@ size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* ch
 
     uint64_t base = (uint64_t) packing->base;
     uint64_t code = (base << 1) ^ (packing->base < 0 ? UINT64_MAX : 0);
-    length = (size_t) (rws_encode_varint(header + length, code) - header);
+    length += rws_write_varint(header + length, code);
 
     if (chosen->filter == RWS_FILTER_PACK8) {
       memcpy(header + length, packing->special, packing->n_special * sizeof(uint64_t));
@@ -328,7 +343,7 @@ size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* ch
   }
 
   if (chosen->codec != RWS_CODEC_STORED || info->layout == SIZED)
-    length = (size_t) (rws_encode_varint(header + length, chosen->size) - header);
+    length += rws_write_varint(header + length, chosen->size);
 
   return length;
 }
@@ -360,7 +375,7 @@ static uint64_t raw_varint(rws_reader* r)
   return value | (uint64_t) last << 63;
 }
 
-static void read_packing(rws_reader* r, rws_block* b)
+static void read_packing(rws_reader* r, rws_block* b, size_t count)
 {
   rws_packing* packing = &b->packing;
 
@@ -374,7 +389,7 @@ static void read_packing(rws_reader* r, rws_block* b)
      value of an element */
   if (packing->n_special > (uint64_t) 1 << packing->bits)
     rws_corrupt("invalid packing");
-  if (packing->n_special > b->size / rws_filter_width(b->filter))
+  if (packing->n_special > count)
     rws_corrupt("invalid packing");
 
   packing->exponent = 0;
@@ -416,8 +431,6 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     rws_corrupt("invalid block size");
 
   uint8_t method = rws_raw_u8(r);
-  b->size = (size_t) size;
-  b->filtered_size = b->size;
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
   /* Only the extra entries have a dedicated method byte. */
@@ -432,6 +445,11 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     if (b->codec == RWS_CODEC_EXTENSION)
       rws_corrupt("unknown compression method");
   }
+  RWS_TABLE_BOUND(
+    filters,
+    b->filter,
+    version < 64 * RWS_FEATURE_WORDS && (layout != RWS_VALUE(PACKED) || width >= 4)
+  );
   const filter_info* info = &filters[b->filter];
 
   if (b->codec == RWS_CODEC_HEX &&
@@ -460,22 +478,24 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
               rws_has_feature(r->block_versions, RWS_VERSION_DECIMAL_PREDICTION);
   if (!allowed)
     rws_corrupt("unknown block filter");
-  if (b->size % info->width != 0)
+  if (size % info->width != 0)
     rws_corrupt("invalid block");
 
+  size_t filtered = (size_t) size;
   if (info->layout == PACKED) {
-    read_packing(r, b);
-    b->filtered_size = rws_packed_size(b->size / info->width, b->packing.bits);
-  }
-
-  if (info->layout == SIZED) {
+    size_t count = (size_t) size / info->width;
+    read_packing(r, b, count);
+    filtered = rws_packed_size(count, b->packing.bits);
+  } else if (info->layout == SIZED) {
     uint64_t bytes = raw_varint(r);
-    if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= b->size)
+    if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= size)
       rws_corrupt("invalid stored filter block");
-    b->filtered_size = (size_t) bytes;
+    filtered = (size_t) bytes;
   }
 
-  b->stored_size = b->filtered_size;
+  b->size = (size_t) size;
+  b->filtered_size = filtered;
+  b->stored_size = filtered;
   switch (b->codec) {
   case RWS_CODEC_STORED:
     if (info->layout == ZSTD_ONLY)

@@ -5,6 +5,8 @@
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest);
 
 /* Restore the whole block before interpreting any strings or references. */
+RWS_TAKES(dest, b->size) RWS_REQUIRES(r->raw_end - r->raw_cur >= b->stored_size) RWS_STEADY(b) RWS_STEADY(r)
+RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE)
 static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   uint32_t header[2];
@@ -19,7 +21,11 @@ static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
 
   size_t at = 0;
   size_t key = 8;
+  RWS_GHOST(size_t keys = 0;)
   for (size_t i = 0; i < used;) {
+    RWS_BOUND(at <= b->size);
+    RWS_BOUND(key == 8 + 16 * keys);
+    RWS_BOUND(key <= packed);
     unsigned command = r->work[i++];
     if (command > 3) {
       size_t run = command - 3;
@@ -37,13 +43,21 @@ static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
     const char* alphabet = command & 2 ? "0123456789ABCDEF" : "0123456789abcdef";
     dest[at++] = dashed ? 0xa2 : 0x82;
     dest[at++] = 2;
+    RWS_GHOST(size_t first = key; size_t end = at + (dashed ? 36 : 32); size_t dashes = dashed ? 4 : 0; keys++;)
+    RWS_BOUND(end <= b->size);
     for (unsigned j = 0; j < 16; j++) {
-      if (dashed && (j == 4 || j == 6 || j == 8 || j == 10))
+      RWS_BOUND(key == first + j);
+      RWS_BOUND(at + 2 * (16 - j) + dashes == end);
+      if (dashed && (j == 4 || j == 6 || j == 8 || j == 10)) {
+        RWS_TRUSTED_BOUND(dashes > 0, "there are four of them");
+        RWS_GHOST(dashes--;)
         dest[at++] = '-';
+      }
       unsigned byte = r->raw_cur[key++];
       dest[at++] = (uint8_t) alphabet[byte >> 4];
       dest[at++] = (uint8_t) alphabet[byte & 15];
     }
+    RWS_BOUND(at <= end);
   }
   if (at != b->size || key != packed)
     rws_corrupt("invalid hex block");
@@ -60,21 +74,30 @@ static bool numeric_block(const rws_block* b, unsigned width, size_t room)
 
 /* A reader of the blocks from 'begin' to 'end', which are inside one that
    'r' reads. It has no feature bits, and nothing of its own to close. */
-static rws_reader inner_reader(rws_reader* r, const uint8_t* begin, const uint8_t* end, uint8_t* work)
+static rws_reader inner_reader(
+  rws_reader* r,
+  const uint8_t* begin,
+  const uint8_t* end,
+  uint8_t* work
+  RWS_GHOST(, size_t room)
+)
 {
   rws_reader inner = { 0 };
   inner.outer = r;
   inner.raw_cur = begin;
   inner.raw_end = end;
   inner.decoder = r->decoder;
+  RWS_GHOST(inner.work_room = room;)
   inner.work = work;
   inner.codes = r->codes;
   return inner;
 }
 
+RWS_TAKES(dest, n) RWS_REQUIRES(r->work_room >= bytes && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
 static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
-  rws_reader child = inner_reader(r, r->work, r->work + bytes, dest);
+  rws_reader child = inner_reader(r, r->work, r->work + bytes, dest RWS_GHOST(, n));
 
   /* A code, a length and a value per run fit in the codes buffer
      at either width, with at most one run per three elements. */
@@ -96,6 +119,7 @@ static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   rws_read_block_data(&child, &elements, values);
 
   for (size_t i = 0; i < runs; i++) {
+    RWS_BOUND(RWS_ROOM(dest) >= count * width);
     uint32_t length;
     memcpy(&length, sizes + i * 4, 4);
     if (!length || length > count)
@@ -103,11 +127,15 @@ static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     count -= length;
     const uint8_t* value = values + i * width;
     if (width == 8) {
-      for (size_t j = 0; j < length; j++, dest += 8)
+      for (size_t j = 0; j < length; j++, dest += 8) {
+        RWS_BOUND(RWS_ROOM(dest) >= (count + length - j) * 8);
         memcpy(dest, value, 8);
+      }
     } else {
-      for (size_t j = 0; j < length; j++, dest += 4)
+      for (size_t j = 0; j < length; j++, dest += 4) {
+        RWS_BOUND(RWS_ROOM(dest) >= (count + length - j) * 4);
         memcpy(dest, value, 4);
+      }
     }
   }
   if (count)
@@ -119,18 +147,21 @@ static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, u
    streams have been read. */
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key)
 {
+  RWS_TRUSTED_BOUND(n % width == 0, "the header of the block was checked for that");
   size_t header = key ? 8 : width + 2;
   if (bytes <= header)
     rws_corrupt("invalid sparse block");
+  RWS_BOUND(bytes >= width);
   uint16_t exceptions;
   memcpy(&exceptions, r->work + (key ? 2 : width), 2);
   size_t count = n / width;
+  RWS_BOUND(count * width <= n);
   if (!exceptions || exceptions > count / 3)
     rws_corrupt("invalid exception count");
 
   /* Each exception needs at most one code, one value and three gap
      bytes. The count limit leaves room for all three at either width. */
-  rws_reader child = inner_reader(r, r->work + header, r->work + bytes, dest);
+  rws_reader child = inner_reader(r, r->work + header, r->work + bytes, dest RWS_GHOST(, n));
   uint8_t* values = (uint8_t*) (child.codes + exceptions);
   uint8_t* gaps = values + exceptions * width;
 
@@ -147,6 +178,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
       (replacements.size != width && replacements.size != exceptions * width) ||
       replacements.stored_size != (size_t) (child.raw_end - child.raw_cur))
     rws_corrupt("invalid exception values");
+  RWS_BOUND(replacements.filtered_size + RWS_PACK_SLACK <= n);
   rws_read_block_data(&child, &replacements, values);
 
   /* A gap counts unchanged elements after the previous exception.
@@ -154,6 +186,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
   child.cur = gaps;
   child.end = gaps + positions.size;
   uint16_t* offsets = (uint16_t*) r->codes;
+  RWS_EACH_BELOW(offsets, count);
   size_t next = 0;
   for (size_t i = 0; i < exceptions; i++) {
     uint64_t gap = rws_get_varint(&child);
@@ -167,6 +200,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 
   /* A key is already materialized. Copy it once, even if it was
      itself read as changes to another key. */
+  RWS_TRUSTED_BOUND(r->work_room >= width, "this was checked above, and nothing since is given this reader to change");
   if (key) {
     memcpy(dest, key, n);
   } else if (width == 8) {
@@ -188,6 +222,13 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
     for (size_t i = 0; i < exceptions; i++)
       memcpy(dest + offsets[i] * 4, values + i * stride, 4);
   }
+}
+
+/* The last word read by unpack_bits() can extend past the stream. */
+RWS_TAKES(work, size + RWS_PACK_SLACK)
+static void pad_packed(uint8_t* work, size_t size)
+{
+  memset(work + size, 0, RWS_PACK_SLACK);
 }
 
 /* Decode the data of the block whose header was just read into 'dest'. */
@@ -218,8 +259,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
       if (ok) {
         size_t at = 0;
         for (size_t j = 0; j < stride; j++)
-          for (size_t i = j; i < b->size; i += stride)
+          for (size_t i = j; i < b->size; i += stride) {
+            RWS_TRUSTED_BOUND(!stride || at < b->size, "each byte of the block is come to once");
             dest[i] = r->work[at++];
+          }
       }
     } else if (b->codec == RWS_CODEC_PREFIX) {
       uint32_t length;
@@ -254,6 +297,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
       r->prefix.size = 0;
   }
 
+  RWS_TRUSTED_BOUND(
+    b->filter == RWS_FILTER_NONE || rws_filter_width(b->filter) == 4 || rws_filter_width(b->filter) == 8,
+    "the table of filters has no other width, and a tag without one was rejected"
+  );
   switch (b->filter) {
   case RWS_FILTER_RLE4:
   case RWS_FILTER_RLE8:
@@ -291,7 +338,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PALETTE8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_decode_palette(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_FLOAT32:
@@ -299,21 +346,27 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_DELTA8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_decode_delta(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_PATCHES4:
   case RWS_FILTER_PATCHES8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_decode_patches(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_SHUFFLE4:
   case RWS_FILTER_SHUFFLE8:
+    RWS_TRUSTED_BOUND(b->filtered_size == b->size, "only a filter that packs, or has a size of its own, changes it");
     rws_unshuffle(r->work, dest, b->size, rws_filter_width(b->filter));
     break;
   case RWS_FILTER_PACK4:
   case RWS_FILTER_PACK8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    RWS_TRUSTED_BOUND(
+      b->packing.bits <= 32 &&
+        b->filtered_size == (b->size / rws_filter_width(b->filter) * b->packing.bits + 7) / 8,
+      "rws_read_block_header() rejects more bits, and gives a packed block the size of its codes"
+    );
+    pad_packed(r->work, b->filtered_size);
     rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
     break;
   default:
@@ -321,8 +374,13 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 }
 
+/* Why there is as much at each of the streams below as 'size' says. */
+#define RWS_STREAMS "a stream is set along with its size, and both go on by the same number"
+
 /* Reverse the gathering before any item is read. Nested blocks use only
    the original filters. Give them a bounded input and no feature bits. */
+RWS_TAKES(dest, b->size) RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK) RWS_STEADY(b)
+RWS_REQUIRES(r != 0)
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   if (!rws_raw_fill(r, b->stored_size))
@@ -333,7 +391,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
       rws_no_memory("rws: cannot allocate memory");
   }
 
-  rws_reader child = inner_reader(r, r->raw_cur, r->raw_cur + b->stored_size, r->work);
+  rws_reader child = inner_reader(r, r->raw_cur, r->raw_cur + b->stored_size, r->work RWS_GHOST(, r->work_room));
   r->raw_cur += b->stored_size;
 
   unsigned mask = rws_raw_u8(&child);
@@ -350,6 +408,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
   size_t size[RWS_RECORD_PARTS] = { 0 };
   size_t total = 0;
   for (unsigned i = 0; i < RWS_RECORD_PARTS; i++) {
+    RWS_BOUND(total <= b->size);
     if (!(mask & (1u << i)))
       continue;
     rws_block part;
@@ -362,12 +421,16 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
     } else if (total + part.size > b->size) {
       rws_corrupt("invalid record streams");
     }
+    RWS_GHOST(size_t next = i == RWS_RECORD_MAP ? total : total + part.size;)
+    RWS_BOUND(next <= b->size);
+    RWS_BOUND(part.filtered_size <= part.size);
     uint8_t* data = i == RWS_RECORD_MAP ? r->records : r->records + RWS_BLOCK_SIZE + total;
     rws_read_block_data(&child, &part, data);
     stream[i] = data;
     size[i] = part.size;
     if (i != RWS_RECORD_MAP)
       total += part.size;
+    RWS_BOUND(total == next);
   }
 
   if (total != b->size || child.raw_cur != child.raw_end)
@@ -385,6 +448,10 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
     for (size_t i = 0; i < stride; i += 4) {
       uint32_t value = 0;
       for (size_t j = 0; j < columns; j++) {
+        RWS_GHOST(if (size[RWS_RECORD_INTEGER] % (4 * columns) == 0) {)
+          RWS_TRUSTED_BOUND(RWS_ROOM(src) >= 4, "'stride' bytes of each column are all of the stream");
+          RWS_TRUSTED_BOUND(RWS_ROOM(r->work + stride * j + i) >= 4, "the same, and no stream is larger than a block");
+        RWS_GHOST(})
         uint32_t difference;
         memcpy(&difference, src, 4);
         value += difference;
@@ -394,7 +461,10 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
     }
     stream[RWS_RECORD_INTEGER] = r->work;
   }
+  RWS_GHOST(size_t left = b->size;)
   for (size_t j = 0; j < size[RWS_RECORD_MAP]; j += 4) {
+    RWS_BOUND(RWS_ROOM(dest) >= left);
+    RWS_TRUSTED_BOUND(RWS_ROOM(stream[RWS_RECORD_MAP] + j) >= 4, "the size of the map was checked to be a multiple of 4");
     uint32_t entry;
     memcpy(&entry, stream[RWS_RECORD_MAP] + j, 4);
     size_t gap = entry >> 12;
@@ -405,6 +475,10 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
     if (!length || (i == RWS_RECORD_ID && length != 4) || (i == RWS_RECORD_DOUBLE && length % 8) ||
         gap > size[RWS_RECORD_BYTES] || length > size[i])
       rws_corrupt("invalid record map");
+    RWS_TRUSTED_BOUND(RWS_ROOM(stream[RWS_RECORD_BYTES]) >= size[RWS_RECORD_BYTES], RWS_STREAMS);
+    RWS_TRUSTED_BOUND(RWS_ROOM(stream[i]) >= size[i], RWS_STREAMS);
+    RWS_TRUSTED_BOUND(gap + length <= left, "all the streams together are as large as the block");
+    RWS_GHOST(left -= gap + length;)
     memcpy(dest, stream[RWS_RECORD_BYTES], gap);
     stream[RWS_RECORD_BYTES] += gap;
     size[RWS_RECORD_BYTES] -= gap;
@@ -418,5 +492,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
   for (unsigned i = RWS_RECORD_LOGICAL; i < RWS_RECORD_PARTS; i++)
     if (size[i])
       rws_corrupt("invalid record map");
+  RWS_TRUSTED_BOUND(RWS_ROOM(stream[RWS_RECORD_BYTES]) >= size[RWS_RECORD_BYTES], RWS_STREAMS);
+  RWS_TRUSTED_BOUND(size[RWS_RECORD_BYTES] <= left, "all the streams together are as large as the block");
   memcpy(dest, stream[RWS_RECORD_BYTES], size[RWS_RECORD_BYTES]);
 }

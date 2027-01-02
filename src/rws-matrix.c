@@ -16,6 +16,8 @@
  * arrays and 24 bytes a row to number the rows in, which then hold one
  * column. The reader needs one index array and one column.
  */
+RWS_ENSURES_IF_TRUE(rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS && columns >= 1)
+RWS_ENSURES_IF_TRUE(rows * columns <= RWS_MATRIX_MAX_BYTES)
 static bool valid_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS &&
@@ -40,16 +42,25 @@ static uint64_t key(const uint8_t* p, unsigned width)
 
 /* A repeated leading column can make later columns compress better even
    when entire rows are unique. Skip constants in looking for that signal. */
+RWS_TAKES(data, rows * columns * width)
+RWS_REQUIRES(rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS)
+RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows * columns <= RWS_MATRIX_MAX_BYTES)
 static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned width)
 {
   for (size_t j = 0; j < columns && j < 4; j++, data += rows * width) {
+    RWS_BOUND(RWS_ROOM(data) >= (columns - j) * rows * width);
+    RWS_BOUND(RWS_ROOM(data) >= rows * width);
     uint32_t seen[2048] = { 0 };
+    RWS_EACH_BELOW(seen, rows + 1);
     size_t count = rows < 2048 ? rows : 2048;
     size_t hits = 0;
     for (size_t i = 0; i < count; i++) {
       size_t row = i * rows / count;
+      RWS_BOUND(row < rows);
+      RWS_BOUND(RWS_ROOM(data) >= (row + 1) * width);
       uint64_t bits = key(data + row * width, width);
       size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> 53;
+      RWS_BOUND(RWS_ROOM(data) >= (size_t) seen[slot] * width);
       if (seen[slot] && key(data + (seen[slot] - 1) * width, width) == bits)
         hits++;
       seen[slot] = (uint32_t) row + 1;
@@ -112,18 +123,21 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width, s
 {
   /* Open addressing at most half full, so every distinct value counts. */
   uint32_t seen[4096] = { 0 };
+  RWS_EACH_BELOW(seen, rows + 1);
   size_t count = rows < 2048 ? rows : 2048;
   size_t sampled = 0, hits = 0, rises = 0, falls = 0;
   uint64_t previous = 0, low = UINT64_MAX, high = 0;
   for (size_t i = 0; i < count; i++) {
     size_t row = i * rows / count;
+    RWS_BOUND(row < rows);
     if (missing_value(data + row * width, width))
       continue;
 
     uint64_t value = key(data + row * width, width);
     size_t slot = hash_slot(value, 12);
+    RWS_BOUND(seen[slot] * width <= rows * width);
     while (seen[slot] && key(data + (seen[slot] - 1) * width, width) != value)
-      slot = (slot + 1) % 4096;
+      slot = (slot + 1) % 4096 RWS_GHOST(, RWS_BOUND(seen[slot] * width <= rows * width));
     if (!seen[slot])
       seen[slot] = (uint32_t) row + 1;
     else if (++hits * 5 > count * 2)
@@ -154,9 +168,15 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width, s
   return !lost && distinct <= rows / 8;
 }
 
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && n == rows * (n / rows) && a < rows && b < rows)
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
 {
-  for (size_t j = 0; j < n; j += rows) {
+  RWS_GHOST(size_t column = 0;)
+  for (size_t j = 0; j < n; j += rows RWS_GHOST(, column++)) {
+    RWS_BOUND(j == column * rows);
+    RWS_BOUND(column == j / rows);
+    RWS_BOUND(column < n / rows);
     uint64_t x = key(data + (j + a) * width, width);
     uint64_t y = key(data + (j + b) * width, width);
     if (x != y)
@@ -171,6 +191,8 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
 /* A stable radix sort of keys and their ids, skipping any digit that every
    key shares, such as the high bits of small integers. Returns whichever
    of 'ids' and 'spare_ids' then holds the ids in key order. */
+RWS_TAKES(keys, count) RWS_TAKES(ids, count) RWS_TAKES(spare_keys, count) RWS_TAKES(spare_ids, count)
+RWS_REQUIRES(count >= 1 && count <= RWS_MATRIX_MAX_ROWS) RWS_RETURNS(count)
 static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned width,
                            uint64_t* spare_keys, uint32_t* spare_ids)
 {
@@ -189,6 +211,7 @@ static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned
     }
     for (size_t i = 0; i < count; i++) {
       uint32_t at = start[(keys[i] >> shift) % SORT_DIGITS]++;
+      RWS_TRUSTED_BOUND(at < count, "the keys were counted by this digit, and each start is the count of those with a lesser one");
       spare_keys[at] = keys[i];
       spare_ids[at] = ids[i];
     }
@@ -211,6 +234,9 @@ static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned
    fixed hash would make the table quadratic, so give up once probes past
    the first slot average eight a row, and return 0 to leave the rows to
    merge_rows(). Model fits and sampled values average under one. */
+RWS_TAKES(data, rows * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
+RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
+RWS_RETURNS_AT_MOST(rows) RWS_TAKES_BELOW(order, rows)
 static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -249,6 +275,7 @@ static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
   /* The keys are done with, so their space takes the first rows in order. */
   uint32_t* position = sorted == ids ? spare_ids : ids;
   int* first = (int*) scratch;
+  RWS_EACH_BELOW(first, rows);
   for (size_t j = 0; j < distinct; j++) {
     position[sorted[j]] = (uint32_t) j;
     first[j] = order[sorted[j]];
@@ -261,9 +288,13 @@ static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
 
 /* Sort 'count' row numbers of a matrix lexicographically, using 'spare'
    as scratch. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
+RWS_TAKES(order, count) RWS_TAKES(spare, count) RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
+RWS_TAKES_BELOW(order, rows) RWS_REQUIRES(rows <= RWS_MATRIX_MAX_ROWS)
 static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                        int* order, size_t count, int* spare)
 {
+  RWS_EACH_BELOW(spare, rows);
   for (size_t step = 1; step < count; step *= 2) {
     for (size_t start = 0; start < count; start += step * 2) {
       size_t mid = start + step < count ? start + step : count;
@@ -287,6 +318,7 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
    can miss all the rows that repeat at some distance. Matrices of as many
    rows get the same sample. Every step below maps the numbers up to 'mask'
    to each other, so counting through them comes to each row once. */
+RWS_TAKES(at, SAMPLE_ROWS) RWS_TAKES_BELOW(at, rows) RWS_RETURNS_AT_MOST(SAMPLE_ROWS)
 static size_t sample_rows(int* at, size_t rows)
 {
   size_t count = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
@@ -310,6 +342,8 @@ static size_t sample_rows(int* at, size_t rows)
    number are those of a level next to each other, and the same there in
    all of the columns of the factor. By a sample, that has to spare eight
    times the bits of an index. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && rows <= RWS_MATRIX_MAX_ROWS && n == rows * (n / rows))
 static bool sorting_gathers(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
   size_t count = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
@@ -319,10 +353,15 @@ static bool sorting_gathers(const uint8_t* data, size_t n, size_t rows, unsigned
     return false;
 
   int order[SAMPLE_ROWS], spare[SAMPLE_ROWS];
+  RWS_EACH_BELOW(order, rows);
   sample_rows(order, rows);
   merge_rows(data, n, rows, width, order, count, spare);
 
-  for (size_t j = 0; j < n && gathered < enough; j += rows) {
+  RWS_GHOST(size_t at = 0;)
+  for (size_t j = 0; j < n && gathered < enough; j += rows RWS_GHOST(, at++)) {
+    RWS_BOUND(j == at * rows);
+    RWS_BOUND(at == j / rows);
+    RWS_BOUND(at < n / rows);
     const uint8_t* column = data + j * width;
     int64_t more = 0;
     for (size_t i = 1; i < count; i++) {
@@ -348,6 +387,7 @@ static inline uint64_t element_bits(const uint8_t* p, unsigned width)
   return bits;
 }
 
+RWS_TAKES(hashes, rows) RWS_TAKES(column, rows * width) RWS_REQUIRES(width == 4 || width == 8)
 static inline void hash_column(uint64_t* hashes, const uint8_t* column, size_t rows, unsigned width)
 {
   for (size_t i = 0; i < rows; i++) {
@@ -358,6 +398,7 @@ static inline void hash_column(uint64_t* hashes, const uint8_t* column, size_t r
 
 /* Whether each row has the same element in this column as the row that
    'first' names for it. */
+RWS_TAKES(first, rows) RWS_TAKES(column, rows * width) RWS_REQUIRES(width == 4 || width == 8)
 static inline bool same_column(const uint8_t* column, const int* first, size_t rows, unsigned width)
 {
   uint64_t differ = 0;
@@ -368,11 +409,19 @@ static inline bool same_column(const uint8_t* column, const int* first, size_t r
 
 /* How many different rows there are among the 'count' of up to SAMPLE_ROWS
    that 'at' names. Rows that share a hash count as one. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && rows <= RWS_MATRIX_MAX_ROWS && n == rows * (n / rows))
+RWS_TAKES(at, count) RWS_TAKES_BELOW(at, rows) RWS_REQUIRES(count <= SAMPLE_ROWS)
 static size_t distinct_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, const int* at, size_t count)
 {
   uint64_t hashes[SAMPLE_ROWS] = { 0 };
   uint32_t seen[2 * SAMPLE_ROWS] = { 0 };
-  for (size_t j = 0; j < n; j += rows) {
+  RWS_EACH_BELOW(seen, SAMPLE_ROWS + 1);
+  RWS_GHOST(size_t column = 0;)
+  for (size_t j = 0; j < n; j += rows RWS_GHOST(, column++)) {
+    RWS_BOUND(j == column * rows);
+    RWS_BOUND(column == j / rows);
+    RWS_BOUND(column < n / rows);
     for (size_t i = 0; i < count; i++) {
       uint64_t k = element_bits(data + (j + (size_t) at[i]) * width, width);
       hashes[i] = hashes[i] * UINT64_C(0x9e3779b97f4a7c15) + (k ^ (k >> 32));
@@ -398,6 +447,7 @@ bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width)
     return false;
 
   int at[SAMPLE_ROWS];
+  RWS_EACH_BELOW(at, rows);
   size_t count = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
   for (size_t i = 0; i < count; i++)
     at[i] = (int) (i * rows / count);
@@ -409,9 +459,12 @@ bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width)
    have about (m - 1) s^2 / 2r repeats among 's' of 'r' rows. That can be
    as few as one or two of the most rows, so one more than were seen
    count. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && rows <= RWS_MATRIX_MAX_ROWS && n == rows * (n / rows))
 static bool rows_repeat(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
   int at[SAMPLE_ROWS];
+  RWS_EACH_BELOW(at, rows);
   uint64_t count = sample_rows(at, rows);
   uint64_t repeats = count - distinct_rows(data, n, rows, width, at, (size_t) count);
   return 6 * (repeats + 1) * rows >= count * count;
@@ -427,6 +480,10 @@ static bool rows_repeat(const uint8_t* data, size_t n, size_t rows, unsigned wid
    first row. Rows that share a hash but differ, or probes past the first
    slot that average eight a row, return 0 to leave the rows to
    merge_rows(). */
+RWS_TAKES(data, n * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
+RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(n == rows * (n / rows))
+RWS_RETURNS_AT_MOST(rows) RWS_TAKES_BELOW(order, rows)
 static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -436,11 +493,16 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
   size_t slots = (size_t) 1 << bits;
   uint64_t* hashes = (uint64_t*) scratch;
   uint32_t* table = (uint32_t*) (hashes + rows);
+  RWS_EACH_BELOW(table, rows + 1);
 
   /* A loop for each literal width: clang has turned a copy of 'width'
      bytes in a loop into a call to memcpy() for each element. */
   memset(hashes, 0, rows * sizeof(uint64_t));
-  for (size_t j = 0; j < n; j += rows) {
+  RWS_GHOST(size_t column = 0;)
+  for (size_t j = 0; j < n; j += rows RWS_GHOST(, column++)) {
+    RWS_BOUND(j == column * rows);
+    RWS_BOUND(column == j / rows);
+    RWS_BOUND(column < n / rows);
     if (width == 4)
       hash_column(hashes, data + j * 4, rows, 4);
     else
@@ -467,7 +529,11 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
     index[i] = order[table[slot] - 1];
   }
 
-  for (size_t j = 0; j < n; j += rows) {
+  RWS_GHOST(column = 0;)
+  for (size_t j = 0; j < n; j += rows RWS_GHOST(, column++)) {
+    RWS_BOUND(j == column * rows);
+    RWS_BOUND(column == j / rows);
+    RWS_BOUND(column < n / rows);
     bool same = width == 4 ? same_column(data + j * 4, index, rows, 4) :
                              same_column(data + j * 8, index, rows, 8);
     if (!same)
@@ -488,6 +554,10 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
    also needs 'scratch'; see index_column() and index_matrix(). 'sorted'
    gets the number of rows merge-sorted, which diagnostics count for a
    dictionary that is written. */
+RWS_TAKES(data, n * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
+RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(n == rows * (n / rows))
+RWS_RETURNS_AT_MOST(rows) RWS_TAKES_BELOW(order, rows)
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint8_t* scratch, size_t* sorted)
 {
@@ -514,13 +584,18 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
    for every element. Give each width a loop of its own instead, so that
    every copy is a load and a store. Do not test the width around each
    copy: clang has folded such a test back into the call (#408). */
+RWS_TAKES(out, n * width) RWS_TAKES(source, rows * width) RWS_TAKES(index, n)
+RWS_TAKES_RANGE(index, 0, rows)
 static inline void gather_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
-                                size_t n, unsigned width)
+                                size_t n, unsigned width RWS_GHOST(, size_t rows))
 {
   for (size_t i = 0; i < n; i++)
     memcpy(out + i * width, source + (size_t) index[i] * width, width);
 }
 
+RWS_TAKES(out, (n - 1) * out_step + width)
+RWS_TAKES(source, (n - 1) * source_step + width)
+RWS_REQUIRES(n > 0)
 static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* source,
                                 size_t source_step, size_t n, unsigned width)
 {
@@ -529,17 +604,21 @@ static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* so
 }
 
 /* out[i] = source[index[i]], for elements of 'width' bytes. */
-void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
+void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width
+                RWS_GHOST(, size_t rows))
 {
   if (width == 8)
-    gather_width(out, source, index, n, 8);
+    gather_width(out, source, index, n, 8 RWS_GHOST(, rows));
   else if (width == 4)
-    gather_width(out, source, index, n, 4);
+    gather_width(out, source, index, n, 4 RWS_GHOST(, rows));
   else
-    gather_width(out, source, index, n, width);
+    gather_width(out, source, index, n, width RWS_GHOST(, rows));
 }
 
 /* n elements of 'width' bytes, at steps of the given number of bytes. */
+RWS_TAKES(out, (n - 1) * out_step + width)
+RWS_TAKES(source, (n - 1) * source_step + width)
+RWS_REQUIRES(n > 0)
 static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, size_t source_step,
                          size_t n, unsigned width)
 {
@@ -556,6 +635,7 @@ static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, s
    at most RWS_BLOCK_SIZE bytes, keeping one block of scratch space
    regardless of row length. Only the original vector participates in
    prediction histories. */
+RWS_ENSURES_IF_TRUE(rows > 0 && rows <= RWS_WIDE_MAX_ROWS)
 static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= 2 && rows <= RWS_WIDE_MAX_ROWS && columns &&
@@ -616,6 +696,7 @@ static size_t wide_blocks(
 /* Row fragments and temporary indices cannot use the original vector's
    predictor dimensions or its lookup decisions. */
 /* Measure or write the blocks of a dictionary's index. */
+RWS_TAKES(index, rows)
 static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool emit)
 {
   rws_compression_policy policy = w->policy;
@@ -631,6 +712,8 @@ static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool em
 
 /* Only an independent dictionary that made it to the stream takes a slot.
    Both sides own a copy, including when the column holds QR scales. */
+RWS_TAKES(values, count * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
 static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t count, unsigned width)
 {
   size_t bytes = count * width;
@@ -682,6 +765,9 @@ static int find_dictionary(const rws_histories* h, const uint8_t* values, size_t
    the literal's decimal cache and for a losing trial. The sort's 24 bytes
    per row now hold the values (8), new index (4), map (4) and extension
    (8). Only the first eight can be reused by the decimal cache. */
+RWS_TAKES(values, 8 * count) RWS_TAKES(index, rows)
+RWS_TAKES(remapped, 2 * rows) RWS_TAKES(extra, 8 * rows)
+RWS_REQUIRES(count <= rows && rows <= RWS_MATRIX_MAX_ROWS) RWS_RETURNS_AT_MOST(count)
 static size_t extend_dictionary(
   const rws_column_dictionary* d,
   const uint8_t* values,
@@ -759,14 +845,26 @@ void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width
   w->prediction = saved;
 }
 
-size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
+/* Convert a range of matrix elements to bytes. Prove this separately so
+   that the loops need only show where the last element is. */
+RWS_GHOST(
+  RWS_REQUIRES(n <= R_XLEN_T_MAX && width <= 8)
+  RWS_REQUIRES(start + more < n)
+  RWS_ENSURES(start * width + more * width + width <= n * width)
+  static void matrix_span(size_t start, size_t more, size_t n, unsigned width)
+  {
+  }
+)
+
+size_t rws_wide_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
   if (!wide_shape(nr, nc, width) ||
       (nr > RWS_WIDE_FEW_ROWS && !rws_has_feature(r->block_versions, RWS_VERSION_WIDE_ROWS)))
     rws_corrupt("invalid wide matrix dimensions");
-  *rows = (size_t) nr;
+  shape->rows = (size_t) nr;
+  shape->columns = (size_t) nc;
   return (size_t) (nr * nc);
 }
 
@@ -780,6 +878,11 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
     for (size_t j = 0; j < columns;) {
       size_t count = columns - j < capacity ? columns - j : capacity;
       rws_get_bytes(r, block, count * width);
+      RWS_BOUND((j + count) * rows <= n);
+      RWS_BOUND(i + j * rows < n);
+      RWS_BOUND((count - 1) * rows < n);
+      RWS_GHOST(matrix_span(i + j * rows, (count - 1) * rows, n, width);)
+      RWS_BOUND((count - 1) * (rows * width) == ((count - 1) * rows) * width);
       copy_strided(data + (i + j * rows) * width, rows * width, block, width, count, width);
       j += count;
     }
@@ -892,9 +995,11 @@ bool rws_plan_matrix(
   /* Rows are numbered in the space of the column buffer, which is needed
      only afterwards. It comes first, for the alignment of the 64-bit keys
      that the numbering keeps there. */
+  RWS_BOUND(rows <= RWS_MATRIX_MAX_ROWS);
   uint8_t* column = rws_writer_scratch(w, rows * (24 + 2 * sizeof(int)));
   int* order = (int*) (column + rows * 24);
-  int* index = order + rows;
+  RWS_EACH_BELOW(order, rows);
+  int* index = (int*) (column + rows * 28);
   size_t sorted;
   size_t distinct = index_rows(data, n, rows, width, order, index, column, &sorted);
   if (w->stats != NULL)
@@ -918,7 +1023,7 @@ bool rws_plan_matrix(
   uint8_t* extra = column + rows * 16;
   bool shares = false;
   if (columns == 1) {
-    rws_gather(column, data, (const uint32_t*) order, distinct, width);
+    rws_gather(column, data, (const uint32_t*) order, distinct, width RWS_GHOST(, rows));
     if (w->policy.try_shared_dictionaries)
       slot = find_dictionary(&w->histories, column, distinct, width);
   }
@@ -947,7 +1052,7 @@ bool rws_plan_matrix(
       slot = -1;
     for (size_t j = 0; j < n && size < literal && size < rival; j += rows) {
       if (columns > 1)
-        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
+        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width RWS_GHOST(, rows));
       size += rws_part_cost(w, column, distinct * width, width);
     }
   }
@@ -1006,15 +1111,48 @@ bool rws_plan_matrix(
   plan->slot = slot;
   plan->added = added;
   plan->column = column;
-  plan->order = order;
   plan->index = slot >= 0 ? remapped : index;
   plan->extra = extra;
   return true;
 }
 
+/* A replayed dictionary may still be remembered. Check its saved
+   order once before applying it to any of the columns. */
+RWS_TAKES(data, n * width) RWS_TAKES(column, rows * 8)
+RWS_TAKES(order, distinct) RWS_CHECKS_RANGE(order, 0, rows)
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
+static void write_columns(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  uint8_t* column,
+  const uint32_t* order,
+  size_t rows,
+  size_t distinct,
+  bool replayed
+) {
+  bool valid = true;
+  for (size_t i = 0; i < distinct; i++) {
+    valid &= order[i] < rows;
+    RWS_CHECKED_AT(order, i, valid);
+  }
+  if (!valid)
+    rws_error("rws: internal error: invalid matrix row order");
+
+  for (size_t j = 0; j < n; j += rows) {
+    rws_gather(column, data + j * width, order, distinct, width RWS_GHOST(, rows));
+    if (!replayed)
+      rws_matrix_blocks(w, column, distinct * width, width);
+  }
+}
+
 void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan)
 {
   size_t rows = plan->rows;
+  size_t distinct = plan->distinct;
+  uint8_t* column = plan->column;
   size_t columns = n / rows;
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_sorted_rows] += plan->sorted;
@@ -1038,19 +1176,18 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   bool replayed = rws_replay_parts(w, data, n * width, rows, 0);
   if (!replayed)
     index_blocks(w, plan->index, rows, true);
-  size_t stored = plan->slot >= 0 ? plan->added : plan->distinct;
+  size_t stored = plan->slot >= 0 ? plan->added : distinct;
   if (plan->slot >= 0) {
     if (plan->added && !replayed)
       rws_matrix_blocks(w, plan->extra, plan->added * width, width);
   } else {
     bool remembers = columns == 1 && w->policy.try_shared_dictionaries;
-    for (size_t j = 0; j < n && (!replayed || remembers); j += rows) {
-      rws_gather(plan->column, data + j * width, (const uint32_t*) plan->order, plan->distinct, width);
-      if (!replayed)
-        rws_matrix_blocks(w, plan->column, plan->distinct * width, width);
+    if (!replayed || remembers) {
+      const uint32_t* order = (const uint32_t*) (column + rows * 24);
+      write_columns(w, data, n, width, column, order, rows, distinct, replayed);
     }
     if (remembers)
-      remember_dictionary(&w->histories, plan->column, plan->distinct, width);
+      remember_dictionary(&w->histories, column, distinct, width);
   }
   rws_forget_parts(w);
 
@@ -1060,7 +1197,7 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   w->prediction = saved;
 }
 
-size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width)
+size_t rws_matrix_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
@@ -1069,53 +1206,112 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
       (count == 0 && (nc != 1 || !rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))) ||
       (nc == 1 && !rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_COLUMN)))
     rws_corrupt("invalid matrix row counts");
-  *rows = (size_t) nr;
-  *distinct = (size_t) count;
+  shape->rows = (size_t) nr;
+  shape->columns = (size_t) nc;
+  shape->distinct = (size_t) count;
   return (size_t) (nr * nc);
 }
 
-void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct)
-{
-  const rws_column_dictionary* base = NULL;
-  if (distinct == 0) {
+/* Every column uses the same index into its dictionary. Check all
+   entries of the index before reading any of the columns. */
+RWS_TAKES(index, rows) RWS_CHECKS_RANGE(index, 0, count)
+RWS_TAKES(data, n * width) RWS_TAKES(previous, retained * width)
+RWS_REQUIRES(n == rows * columns && n <= RWS_MATRIX_MAX_BYTES)
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(retained <= RWS_MATRIX_MAX_ROWS && distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
+RWS_REQUIRES(count == retained + distinct)
+static void read_columns(
+  rws_reader* r,
+  uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t columns,
+  size_t distinct,
+  uint8_t* previous,
+  size_t retained,
+  bool shared,
+  const uint32_t* index
+  RWS_GHOST(, size_t count)
+) {
+  for (size_t i = 0; i < rows; i++) {
+    if (index[i] >= retained + distinct)
+      rws_corrupt("invalid matrix row index");
+    RWS_CHECKED_AT(index, i, true);
+  }
+
+  uint8_t* column = previous;
+  if (distinct) {
+    SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, (retained + distinct) * width));
+    column = RAW(scratch);
+    if (shared)
+      memcpy(column, previous, retained * width);
+  } else {
+    PROTECT(R_NilValue);
+  }
+  RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
+  for (size_t k = 0, j = 0; k < columns; k++, j += rows) {
+    RWS_BOUND(j == k * rows);
+    RWS_BOUND(j + rows <= n);
+    if (distinct)
+      rws_get_bytes(r, column + retained * width, distinct * width);
+    rws_gather(data + j * width, column, index, rows, width RWS_GHOST(, retained + distinct));
+    r->unpolled += (rows - distinct) * width;
+    rws_reader_poll(r);
+  }
+  if (!shared && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))
+    remember_dictionary(&r->histories, column, distinct, width);
+  UNPROTECT(1);
+}
+
+void rws_read_matrix(
+  rws_reader* r,
+  uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t columns,
+  size_t distinct
+) {
+  bool shared = distinct == 0;
+  uint8_t* previous = NULL;
+  size_t retained = 0;
+  if (shared) {
     unsigned slot = rws_get_u8(r);
     if (slot >= RWS_DICTIONARY_SLOTS || r->histories.dictionaries[slot].width != width)
       rws_corrupt("invalid dictionary reference");
-    base = &r->histories.dictionaries[slot];
+    previous = r->histories.dictionaries[slot].values;
+    retained = r->histories.dictionaries[slot].count;
     uint64_t added = rws_get_varint(r);
     if (added > rows)
       rws_corrupt("invalid dictionary extension");
     distinct = (size_t) added;
   }
-  size_t retained = base ? base->count : 0;
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, rows));
   int* index = INTEGER(numbers);
   rws_get_bytes(r, index, rows * 4);
-  for (size_t i = 0; i < rows; i++)
-    if ((unsigned) index[i] >= retained + distinct)
-      rws_corrupt("invalid matrix row index");
-
-  SEXP scratch = PROTECT(distinct ? Rf_allocVector(RAWSXP, (retained + distinct) * width) : R_NilValue);
-  uint8_t* column = distinct ? RAW(scratch) : base->values;
-  if (base && distinct)
-    memcpy(column, base->values, retained * width);
-  for (size_t j = 0; j < n; j += rows) {
-    if (distinct)
-      rws_get_bytes(r, column + retained * width, distinct * width);
-    rws_gather(data + j * width, column, (const uint32_t*) index, rows, width);
-    r->unpolled += (rows - distinct) * width;
-    rws_reader_poll(r);
-  }
-  if (!base && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES)) {
-    RWS_TRUSTED("without a base, 'column' is in the vector 'scratch'");
-    remember_dictionary(&r->histories, column, distinct, width);
-  }
-  UNPROTECT(2);
+  read_columns(
+    r,
+    data,
+    n,
+    width,
+    rows,
+    columns,
+    distinct,
+    previous,
+    retained,
+    shared,
+    (const uint32_t*) index RWS_GHOST(, retained + distinct)
+  );
+  UNPROTECT(1);
 }
 
 /* Compare the proposed transpose or reconstruct it in the final vector.
    Keep both sides of a tile hot without a temporary matrix. Always work
    with the original bytes, including signed zeros and NaN payloads. */
+RWS_TAKES(source, n * width) RWS_TAKES(expected, n * width) RWS_TAKES(out, n * width)
+RWS_REQUIRES(n == rows * columns && n <= R_XLEN_T_MAX)
+RWS_REQUIRES(width == 4 || width == 8)
 static inline bool transpose(
   const uint8_t* source,
   const uint8_t* expected,
@@ -1123,6 +1319,7 @@ static inline bool transpose(
   size_t rows,
   size_t columns,
   unsigned width
+  RWS_GHOST(, size_t n)
 ) {
   const size_t tile = 32;
   for (size_t j = 0; j < columns; j += tile) {
@@ -1130,7 +1327,10 @@ static inline bool transpose(
     for (size_t i = 0; i < rows; i += tile) {
       size_t bottom = i + tile < rows ? i + tile : rows;
       for (size_t col = j; col < right; col++) {
+        RWS_BOUND((col + 1) * rows <= n);
         for (size_t row = i; row < bottom; row++) {
+          RWS_GHOST(matrix_span(row * columns + col, 0, n, width);)
+          RWS_GHOST(matrix_span(col * rows + row, 0, n, width);)
           const uint8_t* value = source + (row * columns + col) * width;
           size_t offset = (col * rows + row) * width;
           if (out)
@@ -1168,8 +1368,8 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 
     /* Many sparse matrices can pass every sample. Bound the cost of
        a miss to one full comparison even in compact mode. */
-    bool equal = width == 4 ? transpose(source, data, NULL, rows, columns, 4) :
-                              transpose(source, data, NULL, rows, columns, 8);
+    bool equal = width == 4 ? transpose(source, data, NULL, rows, columns, 4 RWS_GHOST(, n)) :
+                              transpose(source, data, NULL, rows, columns, 8 RWS_GHOST(, n));
     return equal ? (int) slot : -1;
   }
   return -1;
@@ -1178,7 +1378,7 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width)
 {
   if (width == 4)
-    transpose(source, NULL, out, rows, n / rows, 4);
+    transpose(source, NULL, out, rows, n / rows, 4 RWS_GHOST(, n));
   else
-    transpose(source, NULL, out, rows, n / rows, 8);
+    transpose(source, NULL, out, rows, n / rows, 8 RWS_GHOST(, n));
 }

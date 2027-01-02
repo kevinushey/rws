@@ -282,10 +282,11 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
   }
 
   # Gaps at both ends of a word of 64 rows, and in a last word that is
-  # not full: only as many values as are present fit the length.
+  # not full. Also leave one dense value at either end, so that the
+  # expansion finishes with all leading gaps or the dense prefix.
   n <- 4096L + 37L
   gaps <- c(1L, 63:66, 129L, 192L, 193L, 4095:4097, n)
-  for (at in list(gaps, setdiff(seq_len(n), gaps))) {
+  for (at in list(gaps, setdiff(seq_len(n), gaps), seq_len(n - 1L), 2:n)) {
     first <- replace(seq_len(n), at, NA_integer_)
     second <- replace(rev(seq_len(n)), at, NA_integer_)
     payload <- c(as.raw(c(17, 2, 12)), varints(n), writeBin(first, raw()), as.raw(12), marker,

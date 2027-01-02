@@ -14,6 +14,7 @@ static const int months[2][13] = {
 };
 
 /* An invalid pair must be outside the range of every field. */
+RWS_TAKES(p, 2)
 static int pair(const char* p)
 {
   unsigned a = p[0] - '0', b = p[1] - '0';
@@ -29,6 +30,7 @@ bool rws_timestamp(SEXP string, int* seconds)
   if (LENGTH(string) != 19 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
+  RWS_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string));
   if (s[4] != '-' || s[7] != '-' || s[10] != ' ' || s[13] != ':' || s[16] != ':')
     return false;
 
@@ -52,9 +54,9 @@ bool rws_timestamp(SEXP string, int* seconds)
 
 /* Unlike seconds, a year is not limited to where every fourth is a leap
    year. */
-static const int* month_starts(int year)
+static bool leap_year(int year)
 {
-  return months[year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)];
+  return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 }
 
 bool rws_date(SEXP string, rws_day* day)
@@ -71,6 +73,7 @@ bool rws_date(SEXP string, rws_day* day)
   if (LENGTH(string) != 10 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
+  RWS_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string));
   if (s[4] != '-' || s[7] != '-')
     return false;
 
@@ -78,12 +81,21 @@ bool rws_date(SEXP string, rws_day* day)
   int month = pair(s + 5), date = pair(s + 8);
   if (year >= RWS_DATE_YEARS || month < 1 || month > 12)
     return false;
-  const int* starts = month_starts(year);
+  const int* starts = months[leap_year(year)];
   if (date < 1 || date > starts[month] - starts[month - 1])
     return false;
   day->year = year;
   day->day = starts[month - 1] + date - 1;
   return true;
+}
+
+/* Counting months of 31 days can put the month at most one behind:
+   even a whole year falls only seven days short of twelve such months. */
+RWS_TAKES(starts, 13) RWS_REQUIRES(day <= 365) RWS_RETURNS_AT_MOST(12)
+static unsigned month_index(const int* starts, unsigned day)
+{
+  unsigned month = day / 31;
+  return month + (day >= (unsigned) starts[month + 1]);
 }
 
 static void digits(char* p, int value)
@@ -104,15 +116,13 @@ SEXP rws_timestamp_string(int seconds)
   int year = 1901 + (days / 1461) * 4 + y;
   int day = within - y * 365;
   const int* starts = months[y == 3];
-  int month = 1;
-  while (day >= starts[month])
-    month++;
+  unsigned month = month_index(starts, (unsigned) day);
 
   char s[] = "0000-00-00 00:00:00";
   digits(s, year / 100);
   digits(s + 2, year % 100);
-  digits(s + 5, month);
-  digits(s + 8, day - starts[month - 1] + 1);
+  digits(s + 5, (int) month + 1);
+  digits(s + 8, day - starts[month] + 1);
   digits(s + 11, time / 3600);
   digits(s + 14, time / 60 % 60);
   digits(s + 17, time % 60);
@@ -122,17 +132,16 @@ SEXP rws_timestamp_string(int seconds)
 /* NULL if there is no such day. The year is one of RWS_DATE_YEARS. */
 SEXP rws_date_string(rws_day day)
 {
-  const int* starts = month_starts(day.year);
-  if (day.day < 0 || day.day >= starts[12])
+  bool leap = leap_year(day.year);
+  if (day.day < 0 || day.day >= 365 + leap)
     return NULL;
-  int month = 1;
-  while (day.day >= starts[month])
-    month++;
+  const int* starts = months[leap];
+  unsigned month = month_index(starts, (unsigned) day.day);
 
   char s[] = "0000-00-00";
   digits(s, day.year / 100);
   digits(s + 2, day.year % 100);
-  digits(s + 5, month);
-  digits(s + 8, day.day - starts[month - 1] + 1);
+  digits(s + 5, (int) month + 1);
+  digits(s + 8, day.day - starts[month] + 1);
   return Rf_mkCharLenCE(s, 10, CE_NATIVE);
 }

@@ -82,6 +82,7 @@ static SEXP run_try(void* data)
   return value;
 }
 
+RWS_TAKES(failed, 1)
 SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed)
 {
   try_call call = { fn, data, false };
@@ -177,6 +178,7 @@ static void force_promises(SEXP env, SEXP failures)
         rws_error("rws: too many bindings");
       first = PROTECT(Rf_match(names, names, 0));
     }
+    RWS_TRUSTED_BOUND(XLENGTH(first) == n, "Rf_match() gives a place for each of the names that it is asked for");
     if (INTEGER(first)[i] != i + 1)
       continue;
 
@@ -200,6 +202,10 @@ static SEXP write_body(void* data)
   rws_writer* w = &call->writer;
   bool compress = w->policy.mode != RWS_NONE;
 
+  RWS_TRUSTED_BOUND(
+    w->size == 0,
+    "run_write() left the writer empty, and R hands the call on to this function as it is"
+  );
   if (call->path != NULL)
     rws_writer_open_file(w, call->path, compress);
   else
@@ -402,6 +408,10 @@ static bool copy_options(void* known, const size_t* ends, size_t fields, const v
     return true;
 
   unsigned size;
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(given) >= sizeof(size),
+    "the options that a caller of the C interface gives begin with their size: see \"Options\" in rws.h"
+  );
   memcpy(&size, given, sizeof(size));
   if (size < sizeof(size))
     rws_error("rws: the size of the %s options is not set: see \"Options\" in rws.h", kind);
@@ -414,6 +424,10 @@ static bool copy_options(void* known, const size_t* ends, size_t fields, const v
   if (!whole)
     rws_error("rws: the size of the %s options ends inside a field: see \"Options\" in rws.h", kind);
 
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(given) >= size,
+    "that size is the one of the caller's own structure, which only the caller knows: see \"Options\" in rws.h"
+  );
   memcpy(known, given, size < known_size ? size : known_size);
 
   const unsigned char* bytes = given;
@@ -439,7 +453,7 @@ typedef struct read_call {
   rws_reader reader;
   SEXP env;         /* NULL to read an object */
   const char* path; /* NULL to read from memory */
-  const void* data;
+  const void* data RWS_HAS(size);
   size_t size;
   SEXP result;
 } read_call;
@@ -457,6 +471,10 @@ static SEXP read_body(void* data)
   r->tables = PROTECT(Rf_allocVector(VECSXP, RWS_READER_TABLES));
   rws_reader_init_tables(r);
 
+  RWS_TRUSTED_BOUND(
+    r->work_room == 0,
+    "read_from() zeroed the call that R hands on to this function, and only rws_reader_start_blocks() sets work_room, which the header calls"
+  );
   uint8_t content = rws_read_header(r);
   if ((content == RWS_CONTENT_WORKSPACE) != (call->env != NULL)) {
     /* as for memory: a changed content byte is damage, not the other kind */
@@ -491,6 +509,7 @@ static void read_cleanup(void* data, Rboolean jump)
     R_LockBinding(unlocked, call->env);
 }
 
+RWS_TAKES(data, size)
 static SEXP read_from(SEXP env, const char* path, const void* data, size_t size, const rws_read_options* given)
 {
   rws_read_options options;
@@ -631,6 +650,7 @@ SEXP rws_serialize(SEXP object, const rws_write_options* given)
   return rws_write_to(object, NULL, compression_mode(options.compress), false, options.flags, NULL);
 }
 
+RWS_TAKES(data, size)
 SEXP rws_unserialize(const void* data, size_t size, const rws_read_options* options)
 {
   rws_require_init();
@@ -694,6 +714,10 @@ void rws_info(const char* path, rws_file_info* info)
   unsigned size = info->size;
   if (size < sizeof(size))
     rws_error("rws: the size of the file info is not set: see rws_file_info in rws.h");
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(info) >= size,
+    "that size is the one of the caller's own structure, which only the caller knows: see rws_file_info in rws.h"
+  );
 
   info_call call;
   memset(&call, 0, sizeof(call));

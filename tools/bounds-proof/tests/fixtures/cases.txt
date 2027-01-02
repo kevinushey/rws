@@ -1,0 +1,26 @@
+basic what clang proves, and what nothing can
+loops the loops that the library has
+notes what the notes say
+preserved a struct that a call leaves as it is
+fixed a field fixed once it has been set
+scope functions of the same name in different sources
+pairs paired assignments have to be to the same struct
+ir what clang writes that is easy to misread
+facts what takes more than one fact
+elements each element of an array, and what a call only reads
+blocks what a block within a block takes
+pointers what a statement says, and pointers in an array
+io buffer contracts, field updates and lengths returned by I/O and R calls
+shift loops consuming a fixed number of bits at a time
+writer whole elements, mode flags, method bytes and borrowed spans
+contracts table entries and field contracts
+held each element of an array that a pointer field holds
+calls what a call binds, a note on a definition alone, and what the C library reads and gives
+results what a note says of a result
+reading what a note can say, and one that cannot be read
+vectors the length and type of a vector of R's in a note, and what DATAPTR_RO() returns
+across a field of a struct further away, across a call
+reads a field that a note reads has what its own notes say
+paths a note that goes through more than one struct
+lent what a call sets through a field that it is lent
+wraps the arithmetic of a note, which a check shows not to wrap

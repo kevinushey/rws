@@ -70,17 +70,19 @@ static bool whole_key(const rws_source* key)
 
 /* ---- reader ---- */
 
-/* The key that the next byte names, or NULL. */
-static const rws_source* read_key(rws_reader* r)
+/* The complete key that the next byte names. */
+RWS_ENSURES(result->rows <= RWS_DERIVED_BUDGET / 4)
+RWS_ENSURES(result->bytes == result->rows * result->width)
+static const rws_source* read_key(rws_reader* r, const char* error)
 {
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
-  if (!h || slot >= h->kept || !whole_key(&h->keys[slot]))
-    return NULL;
+  if (!h || slot >= h->kept || h->keys[slot].rows > RWS_DERIVED_BUDGET / 4 || !whole_key(&h->keys[slot]))
+    rws_corrupt(error);
   return &h->keys[slot];
 }
 
-size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
+size_t rws_product_shape(rws_reader* r, rws_product* shape, unsigned* header)
 {
   uint64_t rows = rws_get_varint(r);
   uint64_t columns = rws_get_varint(r);
@@ -88,44 +90,58 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
   if (flags & ~KNOWN_FLAGS)
     rws_corrupt("invalid matrix product flags");
 
-  const rws_source* source = read_key(r);
-  if (source == NULL)
-    rws_corrupt("invalid matrix product source");
-  if (rows == 0 || columns == 0 || columns > RWS_PRODUCT_MAX_COLUMNS || source->rows % rows != 0 ||
+  const rws_source* source = read_key(r, "invalid matrix product source");
+  if (rows == 0 || rows > source->rows || columns == 0 || columns > RWS_PRODUCT_MAX_COLUMNS ||
       rows > (uint64_t) R_XLEN_T_MAX / columns)
     rws_corrupt("invalid matrix product dimensions");
 
   /* as doubles in the input, or in a key that the input gave */
   uint64_t terms = source->rows / rows;
-  if (terms > r->input_size / 8 / columns)
+  if (terms * rows != source->rows || terms > r->input_size / 8 / columns)
     rws_corrupt("invalid matrix product dimensions");
+
+  RWS_BOUND(rows <= RWS_DERIVED_BUDGET / 4 && terms <= RWS_DERIVED_BUDGET / 4);
+  RWS_BOUND(source->rows == rows * terms);
+  RWS_BOUND(source->bytes == rows * terms * source->width);
+  const uint8_t* data = source->data;
+  unsigned width = source->width;
+  RWS_BOUND(RWS_ROOM(data) >= rows * terms * width);
+  rws_product product = {
+    .width = width,
+    .rows = (size_t) rows,
+    .terms = (size_t) terms,
+    .columns = (size_t) columns,
+    .fused = (flags & RWS_PRODUCT_FUSED) != 0
+  };
+  product.source = data;
 
   const double* factor = NULL;
   if (flags & RWS_PRODUCT_FACTOR_KEY) {
-    const rws_source* key = read_key(r);
-    if (key == NULL || key->width != 8 || key->rows != terms * columns)
+    const rws_source* key = read_key(r, "invalid matrix product factor");
+    if (key->width != 8 || key->rows != terms * columns)
       rws_corrupt("invalid matrix product factor");
     factor = (const double*) key->data;
   }
 
-  shape->flags = flags;
-  shape->product = (rws_product) {
-    .source = source->data,
-    .width = source->width,
-    .rows = (size_t) rows,
-    .terms = (size_t) terms,
-    .columns = (size_t) columns,
-    .factor = factor,
-    .fused = (flags & RWS_PRODUCT_FUSED) != 0
-  };
+  RWS_GHOST(if (factor != NULL) { RWS_BOUND(RWS_ROOM(factor) / 8 >= terms * columns); })
+  product.factor = factor;
+  *shape = product;
+  *header = flags;
   return (size_t) (rows * columns);
 }
 
-void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape)
+void rws_read_product(rws_reader* r, double* data, const rws_product* shape, unsigned flags RWS_GHOST(, size_t n))
 {
-  rws_product m = shape->product;
-  unsigned flags = shape->flags;
-  size_t rows = m.rows, columns = m.columns, terms = m.terms;
+  size_t rows = shape->rows, columns = shape->columns, terms = shape->terms;
+  rws_product m = {
+    .width = shape->width,
+    .rows = rows,
+    .columns = columns,
+    .terms = terms,
+    .fused = shape->fused
+  };
+  m.source = shape->source;
+  m.factor = shape->factor;
 
   /* the terms that the product carries, and the working space */
   size_t carried = (flags & RWS_PRODUCT_FACTOR_KEY ? 0 : terms * columns) +
@@ -137,11 +153,16 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
     m.factor = next;
     next += terms * columns;
   }
+  RWS_GHOST(size_t scale = flags & RWS_PRODUCT_SCALE ? terms : 0;)
+  RWS_GHOST(size_t center = flags & RWS_PRODUCT_CENTER ? terms : 0;)
+  RWS_BOUND(RWS_ROOM(next) >= (RWS_PRODUCT_WORK + center + scale) * sizeof(double));
   if (flags & RWS_PRODUCT_CENTER) {
     rws_get_bytes(r, next, terms * sizeof(double));
     m.center = next;
     next += terms;
+    RWS_BOUND(RWS_ROOM(next) >= (RWS_PRODUCT_WORK + scale) * sizeof(double));
   }
+  RWS_BOUND(RWS_ROOM(next) >= (RWS_PRODUCT_WORK + scale) * sizeof(double));
   if (flags & RWS_PRODUCT_SCALE) {
     rws_get_bytes(r, next, terms * sizeof(double));
     m.scale = next;
@@ -150,6 +171,7 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 
   /* The steps are checked for each band, and not once: a look for an
      interrupt runs event handlers, which can change the rounding mode. */
+  RWS_BOUND(RWS_ROOM(next) >= RWS_PRODUCT_WORK * sizeof(double));
   size_t band = band_rows(columns, terms);
   for (size_t first = 0; first < rows; first += band) {
     size_t count = rows - first < band ? rows - first : band;
@@ -189,6 +211,7 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 
 /* A NaN that a replay gives has whatever sign and payload the processor
    makes, so it is never taken for the one that was stored. */
+RWS_TAKES(replayed, n) RWS_TAKES(stored, n)
 static bool same_doubles(const double* replayed, const double* stored, size_t n)
 {
   if (memcmp(replayed, stored, n * sizeof(double)) != 0)
@@ -243,6 +266,7 @@ static bool same_rows(
    A list that is ALTREP could run code to show its elements, and so could
    such an element, unless it is a wrapper of R's: princomp() returns its
    loadings in one. */
+RWS_TAKES(found, limit) RWS_RETURNS_AT_MOST(limit)
 static unsigned siblings(rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
 {
   if (w->filling == NULL || ALTREP(w->filling->list) || XLENGTH(w->filling->list) > RWS_PRODUCT_LIST)
@@ -277,6 +301,7 @@ typedef struct candidate {
  * rotation is written just before its scores, and is a key unless it is
  * too short for one. A square matrix can be its own factor.
  */
+RWS_TAKES(found, FACTOR_TRIES) RWS_RETURNS_AT_MOST(FACTOR_TRIES)
 static unsigned factors(
   rws_writer* w,
   const rws_source* source,

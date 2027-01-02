@@ -148,17 +148,27 @@ static inline void link_values(unsigned link, double eta, double* mu, double* mu
   }
 }
 
+RWS_CONSTANT(RWS_GLM_PRODUCT)
+RWS_CONSTANT(RWS_GLM_WEIGHTS)
+
 /* What a vector is computed from. */
 typedef struct glm_source {
   unsigned kind, link;
   size_t columns;         /* RWS_GLM_WEIGHTS: how many leading elements have no scale */
-  const double* kept;     /* the product, or the scales */
-  const double* eta;
-  const double* response; /* or 'counts': R subtracts from an integer as from the double that it is */
-  const int* counts;
+  RWS_GHOST(size_t kept_rows;)
+  const double* kept RWS_HAS(kept_rows); /* the product, or the scales */
+  const double* eta RWS_HAS(rows);
+  const double* response RWS_HAS(rows); /* or 'counts': R subtracts from an integer as from the double that it is */
+  const int* counts RWS_HAS(rows);
+  RWS_GHOST(
+    size_t rows RWS_WHERE(kind != RWS_VALUE(RWS_GLM_PRODUCT) || rows <= kept_rows)
+      RWS_WHERE(kind != RWS_VALUE(RWS_GLM_WEIGHTS) || rows <= kept_rows + columns);
+  )
 } glm_source;
 
 /* Elements 'from' to 'from' + 'count' - 1 of the vector, into 'out'. */
+RWS_TAKES(out, count)
+RWS_REQUIRES(count <= s->rows && from <= s->rows - count)
 GLM_APART
 static void compute(const glm_source* s, size_t from, size_t count, double* out)
 {
@@ -220,6 +230,7 @@ static inline bool same_double(double computed, double stored)
 
 /* How many of the first 'n' elements of 'data' are not what is computed,
    giving up once that is more than 'limit'. */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= s->rows)
 static size_t differing(const glm_source* s, const double* data, size_t n, size_t limit)
 {
   double computed[CHUNK];
@@ -247,18 +258,15 @@ uint64_t rws_glm_shape(rws_reader* r)
   return n;
 }
 
-/* An element that a place led to, as a vector of 'n' doubles or, if
-   'integers' allows, of integers. A writer computes from vectors that are
-   read as such, and asking another object for its data can run code. */
-static const void* vector_of(SEXP x, size_t n, bool* integers)
+/* A writer computes from plain vectors of 'n' elements. Asking another
+   object for its data can run code. */
+RWS_REQUIRES(type == REALSXP || type == INTSXP)
+RWS_ENSURES(XLENGTH(x) == n) RWS_ENSURES(TYPEOF(x) == type)
+static void vector_of(SEXP x, size_t n, int type)
 {
-  int type = TYPEOF(x);
-  bool known = type == REALSXP || (type == INTSXP && integers != NULL);
+  bool known = TYPEOF(x) == type;
   if (!known || ALTREP(x) || (uint64_t) XLENGTH(x) != n)
     rws_corrupt("invalid glm vector");
-  if (integers != NULL)
-    *integers = type == INTSXP;
-  return DATAPTR_RO(x);
 }
 
 void rws_read_glm(rws_reader* r, double* data, size_t n)
@@ -274,27 +282,36 @@ void rws_read_glm(rws_reader* r, double* data, size_t n)
   case RWS_GLM_PRODUCT:
     if (!listed || kept->product == NULL || kept->rows != n)
       rws_corrupt("invalid glm vector");
+    RWS_GHOST(source.kept_rows = n;)
     source.kept = kept->product;
+    RWS_GHOST(source.rows = n;)
     break;
   case RWS_GLM_WEIGHTS:
     if (!listed || kept->scales == NULL || kept->rows != n)
       rws_corrupt("invalid glm vector");
+    RWS_GHOST(source.kept_rows = n - kept->columns;)
     source.kept = kept->scales;
     source.columns = kept->columns;
+    RWS_GHOST(source.rows = n;)
     break;
   case RWS_GLM_FITTED:
   case RWS_GLM_RESIDUALS:
     source.link = rws_get_u8(r);
     if (source.link >= RWS_LINKS)
       rws_corrupt("invalid glm vector");
-    source.eta = vector_of(rws_fit_part(r), n, NULL);
+    RWS_GHOST(source.rows = n;)
+    SEXP eta = rws_fit_part(r);
+    vector_of(eta, n, REALSXP);
+    source.eta = DATAPTR_RO(eta);
     if (source.kind == RWS_GLM_RESIDUALS) {
-      bool integers;
-      const void* response = vector_of(rws_fit_part(r), n, &integers);
-      if (integers)
-        source.counts = response;
-      else
-        source.response = response;
+      SEXP response = rws_fit_part(r);
+      if (TYPEOF(response) == INTSXP) {
+        vector_of(response, n, INTSXP);
+        source.counts = DATAPTR_RO(response);
+      } else {
+        vector_of(response, n, REALSXP);
+        source.response = DATAPTR_RO(response);
+      }
     }
     break;
   default:
@@ -341,6 +358,7 @@ void rws_read_glm(rws_reader* r, double* data, size_t n)
 
 /* The link function that gives the most of the leading elements, or
    RWS_LINKS if none gives most of them. */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= s->rows)
 static unsigned find_link(glm_source* s, const double* data, size_t n)
 {
   size_t sample = n < LINK_SAMPLE ? n : LINK_SAMPLE;
@@ -368,6 +386,7 @@ static glm_source from_parts(const rws_glm* fit, bool residuals)
 {
   glm_source s = { 0 };
   s.kind = residuals ? RWS_GLM_RESIDUALS : RWS_GLM_FITTED;
+  RWS_GHOST(s.rows = fit->rows;)
   s.eta = DATAPTR_RO(fit->parts[RWS_GLM_ETA]);
   if (residuals) {
     SEXP response = fit->parts[RWS_GLM_RESPONSE];
@@ -387,6 +406,7 @@ bool rws_glm_has_link(const rws_glm* fit, bool residuals, const double* data)
 
 /* What computes 'data', the element that the list of 'fit' is writing,
    from what a reader has by then, or false. */
+RWS_TAKES(data, n) RWS_ENSURES_IF_TRUE(s->rows == n)
 static bool find_source(rws_writer* w, const rws_glm* fit, const double* data, size_t n, glm_source* s)
 {
   if (n != fit->rows)
@@ -400,13 +420,17 @@ static bool find_source(rws_writer* w, const rws_glm* fit, const double* data, s
   case RWS_GLM_PRODUCT:
     if (!from_qr || kept->product == NULL)
       return false;
+    RWS_GHOST(s->kept_rows = n;)
     s->kept = kept->product;
+    RWS_GHOST(s->rows = n;)
     return exact(s);
   case RWS_GLM_WEIGHTS:
     if (!from_qr || kept->scales == NULL)
       return false;
+    RWS_GHOST(s->kept_rows = n - kept->columns;)
     s->kept = kept->scales;
     s->columns = kept->columns;
+    RWS_GHOST(s->rows = n;)
     return exact(s);
   default:
     *s = from_parts(fit, fit->kind == RWS_GLM_RESIDUALS);
@@ -418,6 +442,7 @@ static bool find_source(rws_writer* w, const rws_glm* fit, const double* data, s
 /* How many elements of 'data' are not what is computed, and in 'size' the
    bytes of the record that corrects them. Gives up once they are more
    than 'limit'. */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= s->rows)
 static size_t corrections(const glm_source* s, const double* data, size_t n, size_t limit, size_t* size)
 {
   uint8_t bytes[RWS_VARINT_MAX];

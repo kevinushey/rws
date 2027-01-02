@@ -18,6 +18,7 @@ static const char* const subclasses[] = {
   [RWS_MEMORY_ERROR] = "rws_memory_error",
 };
 
+RWS_TAKES(values, n)
 static SEXP strings(const char* const* values, int n)
 {
   SEXP result = PROTECT(Rf_allocVector(STRSXP, n));
@@ -28,6 +29,7 @@ static SEXP strings(const char* const* values, int n)
   return result;
 }
 
+RWS_REQUIRES(class <= RWS_VALUE(RWS_MEMORY_ERROR))
 static SEXP classes_of(rws_error_class class)
 {
   const char* names[4];

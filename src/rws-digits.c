@@ -19,6 +19,9 @@ bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, ui
     return false;
 
   const char* s = CHAR(string);
+  RWS_GHOST(unsigned whole = (unsigned) n + shape->prefix + shape->suffix;)
+  RWS_BOUND(whole == (unsigned) LENGTH(string));
+  RWS_BOUND(RWS_ROOM(s) > whole);
   if (memcmp(s, shape->affix, shape->prefix) != 0 ||
       memcmp(s + shape->prefix + n, shape->affix + shape->prefix, shape->suffix) != 0)
     return false;
@@ -43,12 +46,14 @@ bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* 
   const char* first = NULL;
   size_t size = 0, prefix = 0, suffix = 0;
   for (unsigned i = 0; i < 32; i++) {
+    RWS_BOUND(i * n <= 31 * n);
     SEXP string = strings[i * n / 32];
     if (string == NA_STRING)
       continue;
 
     const char* s = CHAR(string);
     size_t length = (size_t) LENGTH(string);
+    RWS_BOUND(RWS_ROOM(s) > length);
     if (length > 2 * RWS_DIGITS_AFFIX_MAX + RWS_DIGITS_MAX)
       return false;
     if (first == NULL) {
@@ -87,6 +92,7 @@ bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* 
 
   *wide = false;
   for (unsigned i = 0; i < 32; i++) {
+    RWS_BOUND(i * n <= 31 * n);
     SEXP string = strings[i * n / 32];
     unsigned length;
     uint64_t value;
@@ -104,9 +110,15 @@ SEXP rws_digits_string(const rws_digits* shape, uint64_t value)
   char s[2 * RWS_DIGITS_AFFIX_MAX + RWS_DIGITS_MAX];
   char* end = s + RWS_DIGITS_AFFIX_MAX + RWS_DIGITS_MAX;
   char* start = end;
+  RWS_GHOST(size_t used = 0;)
   do {
+    RWS_BOUND(RWS_ROOM(start) == RWS_DIGITS_AFFIX_MAX + used);
+    RWS_BOUND(used < RWS_DIGITS_MAX);
     *--start = (char) ('0' + value % 10);
     value /= 10;
+    RWS_GHOST(used++;)
+    RWS_BOUND(end - start == (ptrdiff_t) used);
+    RWS_BOUND(used < RWS_DIGITS_MAX || value == 0);
   } while (value != 0 || end - start < (int) shape->width);
 
   start -= shape->prefix;

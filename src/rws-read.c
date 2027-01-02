@@ -48,10 +48,11 @@ static void release(rws_reader* r, int n)
 
 /* ---- ids ---- */
 
-#define RWS_PAGE_SIZE 4096
-
 /* Make room for another page. Only the directory moves, so the entries
    on earlier pages keep their single reference from the table. */
+RWS_REQUIRES(n > 0 && n <= R_XLEN_T_MAX / RWS_PAGE_SIZE)
+RWS_REQUIRES(table->capacity >= RWS_PAGE_SIZE && table->room <= n)
+RWS_ENSURES(n < table->room) RWS_PRESERVES(table, count)
 static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
 {
   R_xlen_t capacity = n == 1 ? 4 : 2 * n;
@@ -63,20 +64,31 @@ static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
       SET_VECTOR_ELT(pages, i, VECTOR_ELT(table->pages, i));
   }
 
+  rws_string_page* pointers = NULL;
   if (table == &r->strings) {
-    const SEXP** pointers = realloc(r->string_pages, (size_t) capacity * sizeof(*pointers));
+    pointers = realloc(table->directory, (size_t) capacity * sizeof(*pointers));
     if (pointers == NULL)
       rws_no_memory("rws: cannot allocate memory");
 
-    r->string_pages = pointers;
-    pointers[0] = r->first_strings;
+    pointers[0].strings = table->first;
   }
+  RWS_BOUND((size_t) table->capacity <= (size_t) capacity * RWS_PAGE_SIZE);
+  table->room = (size_t) capacity;
+  table->directory = pointers;
 
   SET_VECTOR_ELT(r->tables, table == &r->strings ? 1 : 0, pages);
   table->pages = pages;
   UNPROTECT(1);
 }
 
+RWS_TAKES(pages, index + 1) RWS_REQUIRES(index <= R_XLEN_T_MAX / RWS_PAGE_SIZE)
+RWS_REQUIRES(XLENGTH(page) == RWS_PAGE_SIZE)
+static inline void cache_string_page(rws_string_page* pages, size_t index, SEXP page)
+{
+  pages[index].strings = STRING_PTR_RO(page);
+}
+
+RWS_ENSURES(table->count < table->capacity)
 static void grow_table(rws_reader* r, rws_id_table* table)
 {
   SEXPTYPE type = table == &r->strings ? STRSXP : VECSXP;
@@ -84,11 +96,14 @@ static void grow_table(rws_reader* r, rws_id_table* table)
   if (n < RWS_PAGE_SIZE) {
     /* Small inputs need just one short vector and no directory. */
     R_xlen_t size = n == 0 ? 64 : 2 * n;
+    if (size > RWS_PAGE_SIZE)
+      size = RWS_PAGE_SIZE;
     SEXP page = PROTECT(Rf_allocVector(type, size));
+    const SEXP* first = NULL;
     if (type == STRSXP) {
       for (R_xlen_t i = 0; i < n; i++)
-        SET_STRING_ELT(page, i, r->first_strings[i]);
-      r->first_strings = STRING_PTR_RO(page);
+        SET_STRING_ELT(page, i, table->first[i]);
+      first = STRING_PTR_RO(page);
     } else {
       for (R_xlen_t i = 0; i < n; i++) {
         SET_VECTOR_ELT(page, i, VECTOR_ELT(table->page, i));
@@ -102,6 +117,7 @@ static void grow_table(rws_reader* r, rws_id_table* table)
     SET_VECTOR_ELT(r->tables, type == STRSXP ? 1 : 0, page);
     table->page = page;
     table->capacity = size;
+    table->first = first;
     UNPROTECT(1);
     return;
   }
@@ -110,16 +126,16 @@ static void grow_table(rws_reader* r, rws_id_table* table)
     rws_corrupt("too many table entries");
 
   R_xlen_t index = n / RWS_PAGE_SIZE;
-  if (table->pages == NULL || index == XLENGTH(table->pages))
+  if ((size_t) index >= table->room)
     grow_directory(r, table, index);
 
   SEXP page = PROTECT(Rf_allocVector(type, RWS_PAGE_SIZE));
   SET_VECTOR_ELT(table->pages, index, page);
   if (type == STRSXP)
-    r->string_pages[index] = STRING_PTR_RO(page);
+    cache_string_page(table->directory, (size_t) index, page);
 
   table->page = page;
-  table->capacity += RWS_PAGE_SIZE;
+  table->capacity = (index + 1) * RWS_PAGE_SIZE;
   UNPROTECT(1);
 }
 
@@ -160,17 +176,19 @@ static inline bool is_open(const rws_reader* r, R_xlen_t id)
   return (object_bits(r, id) & RWS_OPEN_BIT) != 0;
 }
 
+RWS_GHOST(RWS_NOINLINE) RWS_PRESERVES(r, n_open) RWS_PRESERVES(r, open_capacity)
 static void set_object_bit(rws_reader* r, R_xlen_t id, unsigned bit)
 {
   size_t byte = (size_t) id / 4;
-  if (byte >= r->object_bits_size) {
+  size_t old = r->object_bits_size;
+  if (byte >= old) {
     size_t size = byte < 32 ? 64 : 2 * (byte + 1);
     uint8_t* bits = realloc(r->object_bits, size);
     if (bits == NULL)
       rws_no_memory("rws: cannot allocate memory");
-    memset(bits + r->object_bits_size, 0, size - r->object_bits_size);
-    r->object_bits = bits;
+    memset(bits + old, 0, size - old);
     r->object_bits_size = size;
+    r->object_bits = bits;
   }
 
   r->object_bits[byte] |= (uint8_t) (bit << (2 * (id % 4)));
@@ -201,12 +219,14 @@ static size_t open_object(rws_reader* r, R_xlen_t id)
     R_xlen_t* ids = realloc(r->open_ids, capacity * sizeof(*ids));
     if (ids == NULL)
       rws_no_memory("rws: cannot allocate memory");
-    r->open_ids = ids;
     size_t* reach = realloc(r->open_reach, capacity * sizeof(*reach));
-    if (reach == NULL)
+    if (reach == NULL) {
+      r->open_ids = ids; /* for cleanup on the way out */
       rws_no_memory("rws: cannot allocate memory");
-    r->open_reach = reach;
+    }
     r->open_capacity = capacity;
+    r->open_ids = ids;
+    r->open_reach = reach;
   }
 
   set_object_bit(r, id, RWS_OPEN_BIT);
@@ -220,6 +240,10 @@ static void close_objects(rws_reader* r, size_t mark)
 {
   while (r->n_open > mark) {
     R_xlen_t id = r->open_ids[--r->n_open];
+    RWS_TRUSTED_BOUND(
+      id >= 0 && (size_t) id / 4 < r->object_bits_size,
+      "open_object() set a bit for each id that it put here, and the bits are never fewer"
+    );
     r->object_bits[id / 4] &= (uint8_t) ~(RWS_OPEN_BIT << (2 * (id % 4)));
   }
 }
@@ -262,6 +286,11 @@ static void note_reach(rws_reader* r, R_xlen_t id)
 /* For an id with RWS_NODE_BIT set. */
 static rws_reach_node* find_node(const rws_reach* reach, R_xlen_t id)
 {
+  RWS_TRUSTED_BOUND(
+    id >= 0 && (size_t) id < reach->places_capacity,
+    "add_node() gave the id a place before make_node() set RWS_NODE_BIT"
+  );
+  RWS_TRUSTED_BOUND(reach->places[id] < reach->n_nodes, "and the place is that of its node, which stays");
   return &reach->nodes[reach->places[id]];
 }
 
@@ -288,32 +317,49 @@ static inline bool is_current(const rws_reader* r, const rws_reach_node* node)
    node met again is up to date; a cycle among them would have been
    refused. Iterative, since they can lead from one to the next for as
    long as the input does. */
+RWS_REQUIRES(node != 0)
 static void update_reach(rws_reader* r, rws_reach_node* node)
 {
   rws_reach* reach = &r->reach;
   size_t depth = 0;
   rws_reach_node* push = node;
 
+  RWS_GHOST(size_t room = reach->stack_capacity;)
+
   for (;;) {
+    RWS_TRUSTED_BOUND(
+      reach->stack_capacity == room,
+      "the loop stores to the stack, the nodes and the entries, which are memory of their own, and not to the reader"
+    );
+    RWS_BOUND(depth <= reach->stack_capacity);
+    RWS_BOUND(push != NULL || depth > 0);
     if (push != NULL) {
       if (depth == reach->stack_capacity)
         reach->stack = grow_array(reach->stack, &reach->stack_capacity, sizeof(*reach->stack));
+      RWS_GHOST(room = reach->stack_capacity;)
       reach->stack[depth++] = (rws_reach_frame) { (size_t) (push - reach->nodes), 0 };
       push->highest = -1;
       push = NULL;
     }
 
+    RWS_TRUSTED_BOUND(reach->stack_capacity == room, "as above: a push stores to the stack and to a node");
     rws_reach_frame* frame = &reach->stack[depth - 1];
+    RWS_TRUSTED_BOUND(frame->slot < reach->n_nodes, "each frame was pushed with the place of a node");
     rws_reach_node* current = &reach->nodes[frame->slot];
     if (frame->next == current->count) {
       if (--depth == 0)
         return;
+      RWS_TRUSTED_BOUND(reach->stack[depth - 1].slot < reach->n_nodes, "each frame was pushed with the place of a node");
       rws_reach_node* parent = &reach->nodes[reach->stack[depth - 1].slot];
       if (current->highest > parent->highest)
         parent->highest = current->highest;
       continue;
     }
 
+    RWS_TRUSTED_BOUND(
+      current->start + frame->next < reach->n_entries,
+      "make_node() added the node with 'count' entries from 'start' on, and 'next' is short of 'count'"
+    );
     R_xlen_t entry = reach->entries[current->start + frame->next++];
     unsigned bits = object_bits(r, entry);
     if (bits & RWS_OPEN_BIT) {
@@ -377,6 +423,10 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
     node.count++;
   }
 
+  RWS_TRUSTED_BOUND(
+    mark <= reach->pending_capacity,
+    "'mark' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   reach->n_pending = mark;
   if (node.count == 0)
     return;
@@ -426,13 +476,17 @@ static rws_unrestored* find_unrestored(const rws_reader* r, R_xlen_t id)
       high = middle;
   }
 
-  if (low == r->n_unrestored || r->unrestored[low].id != id)
+  if (low >= r->n_unrestored || r->unrestored[low].id != id)
     return NULL;
 
   /* Usually a single link. A second one can arise when the first
      reached an open pairlist whose own tail was still to come. */
   rws_unrestored* entry = &r->unrestored[low];
   while (entry->tail != 0) {
+    RWS_TRUSTED_BOUND(
+      entry->tail <= r->n_unrestored,
+      "a tail is the place, from one, of an entry that stays: only the last is dropped, and none leads to that one"
+    );
     rws_unrestored* next = &r->unrestored[entry->tail - 1];
     if (next->tail != 0)
       entry->tail = next->tail;
@@ -610,16 +664,19 @@ static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
   return Rf_mkCharLenCE(data, (int) n, CE_NATIVE);
 }
 
-/* Even a single page can be indexed as a directory of one. No call into
-   R is needed for a string we have seen before. */
-static inline const SEXP* const* string_pages(const rws_reader* r)
-{
-  return r->string_pages == NULL ? &r->first_strings : r->string_pages;
-}
-
-static inline SEXP string_at(const SEXP* const* pages, uint64_t id)
-{
-  return pages[id / RWS_PAGE_SIZE][id % RWS_PAGE_SIZE];
+/* While there is just one page, there is no directory to consult. */
+RWS_REQUIRES(id < n && n <= R_XLEN_T_MAX)
+RWS_TAKES(first, n < RWS_PAGE_SIZE ? n : RWS_PAGE_SIZE)
+RWS_TAKES(pages, room) RWS_REQUIRES(n <= RWS_PAGE_SIZE || n <= room * RWS_PAGE_SIZE)
+static inline SEXP string_at(
+  const SEXP* first,
+  const rws_string_page* pages,
+  uint64_t id,
+  uint64_t n RWS_GHOST(, size_t room)
+) {
+  if (n <= RWS_PAGE_SIZE)
+    return first[id];
+  return pages[id / RWS_PAGE_SIZE].strings[id % RWS_PAGE_SIZE];
 }
 
 static void remember_string(rws_reader* r, SEXP string, uint32_t* previous)
@@ -650,10 +707,11 @@ static SEXP read_string_id(rws_reader* r, uint32_t* previous)
       *previous += (code >> 1) ^ (0u - (code & 1));
       id = *previous;
     }
-    if (id >= (uint64_t) r->strings.count)
+    const rws_id_table* table = &r->strings;
+    if (id >= (uint64_t) table->count)
       rws_corrupt("reference to an unknown string");
 
-    return string_at(string_pages(r), id);
+    return string_at(table->first, table->directory, id, (uint64_t) table->count RWS_GHOST(, table->room));
   }
 
   value = (value >> 1) - 1;
@@ -820,188 +878,9 @@ static void finish_strings(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 
 /* ---- vectors ---- */
 
-typedef struct atomic_shape {
-  rws_layout layout;
-  size_t rows; /* matrices, QR replays and transposes */
-  size_t distinct;
-  union {
-    const rws_payload* source;
-    const uint8_t* mapped;
-    const rws_mask* mask;
-    rws_selection selection;
-    rws_product_shape product;
-    rws_context_plan coded;
-  } as;
-} atomic_shape;
-
-/* Resolve the length or layout marker before allocating the vector. */
-static uint64_t read_atomic_shape(
-  rws_reader* r,
-  uint64_t length,
-  uint8_t kind,
-  unsigned width,
-  atomic_shape* shape
-) {
-  bool numeric = kind == RWS_INT || kind == RWS_REAL;
-  switch (length) {
-  case RWS_CONTEXT_MARKER:
-    if (!numeric && kind != RWS_LGL)
-      rws_corrupt("invalid coded column");
-    shape->layout = RWS_LAYOUT_CONTEXT;
-    return rws_context_shape(r, &shape->as.coded, kind);
-  case RWS_SELECTION_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
-      rws_corrupt("invalid matrix selection");
-    shape->layout = RWS_LAYOUT_SELECTION;
-    return rws_selection_shape(r, width, &shape->as.selection);
-  case RWS_ROW_MAP_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_MAPS) || !numeric)
-      rws_corrupt("invalid row map");
-    shape->layout = RWS_LAYOUT_ROW_MAP;
-    return rws_row_shape(r, width, &shape->as.mapped);
-  case RWS_MASK_MARKER:
-    shape->layout = RWS_LAYOUT_MASK;
-    return rws_mask_shape(r, kind, &shape->as.mask);
-  case RWS_WIDE_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_WIDE) || !numeric)
-      rws_corrupt("invalid wide matrix");
-    shape->layout = RWS_LAYOUT_WIDE;
-    return rws_wide_shape(r, &shape->rows, width);
-  case RWS_MATRIX_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) || !numeric)
-      rws_corrupt("invalid matrix row dictionary");
-    shape->layout = RWS_LAYOUT_MATRIX;
-    return rws_matrix_shape(r, &shape->rows, &shape->distinct, width);
-  case RWS_QR_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_QR) || kind != RWS_REAL)
-      rws_corrupt("invalid QR matrix");
-    shape->layout = RWS_LAYOUT_QR;
-    return rws_qr_shape(r, &shape->rows);
-  case RWS_FIT_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_FIT) || kind != RWS_REAL)
-      rws_corrupt("invalid fit vector");
-    shape->layout = RWS_LAYOUT_FIT;
-    {
-      /* a step at least, and more elements than steps: a vector of none
-         would be read without what says how to replay it */
-      uint64_t n = rws_get_varint(r);
-      if (n < 2)
-        rws_corrupt("invalid fit vector");
-      return n;
-    }
-  case RWS_GLM_MARKER:
-    if (kind != RWS_REAL)
-      rws_corrupt("invalid glm vector");
-    shape->layout = RWS_LAYOUT_GLM;
-    return rws_glm_shape(r);
-  case RWS_PREDICTION_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
-      rws_corrupt("invalid linear prediction");
-    length = rws_get_varint(r);
-    if (length < RWS_KEY_MIN_ROWS || length > RWS_PREDICTION_MAX_ROWS)
-      rws_corrupt("invalid linear prediction length");
-    shape->layout = RWS_LAYOUT_PREDICTION;
-    return length;
-  case RWS_PRODUCT_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
-      rws_corrupt("invalid matrix product");
-    shape->layout = RWS_LAYOUT_PRODUCT;
-    return rws_product_shape_of(r, &shape->as.product);
-  case RWS_PAYLOAD_MARKER:
-  case RWS_TRANSPOSE_MARKER: {
-    const rws_payloads* cache = &r->histories.payloads;
-    if (!cache->enabled)
-      break;
-    bool transposed = length == RWS_TRANSPOSE_MARKER;
-    if (transposed && (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric))
-      rws_corrupt("invalid transpose reference");
-    unsigned slot = rws_get_u8(r);
-    if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
-      rws_corrupt("invalid payload reference");
-    shape->layout = transposed ? RWS_LAYOUT_TRANSPOSE : RWS_LAYOUT_REFERENCE;
-    shape->as.source = &cache->slots[slot];
-    length = shape->as.source->size / width;
-    if (transposed) {
-      uint64_t count = rws_get_varint(r);
-      if (count < 2 || count > length / 2 || length % count)
-        rws_corrupt("invalid transpose dimensions");
-      shape->rows = (size_t) count;
-    }
-    return length;
-  }
-  }
-  shape->layout = RWS_LAYOUT_LITERAL;
-  return length;
-}
-
-/* Row maps and payload references have their own history rules. Every
-   other nonempty layout contributes one literal in original order. */
-static void read_atomic_data(
-  rws_reader* r,
-  const atomic_shape* shape,
-  SEXP x,
-  uint8_t tag,
-  void* data,
-  size_t n,
-  unsigned width
-) {
-  size_t size = n * width;
-  uint8_t kind = tag & RWS_KIND_MASK;
-  switch (shape->layout) {
-  case RWS_LAYOUT_ROW_MAP:
-    rws_read_rows(r, data, shape->as.mapped, width);
-    if (rws_has_feature(r->block_versions, RWS_VERSION_MAPPED_KEYS))
-      rws_cache_mapped(&r->histories, data, n, width, x);
-    return;
-  case RWS_LAYOUT_REFERENCE:
-  case RWS_LAYOUT_TRANSPOSE:
-    if (shape->layout == RWS_LAYOUT_TRANSPOSE)
-      rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
-    else
-      memcpy(data, shape->as.source->data, size);
-    rws_remember_reference(&r->histories, kind, data, size, x);
-    r->unpolled += size;
-    rws_reader_poll(r);
-    return;
-  case RWS_LAYOUT_SELECTION:
-    rws_read_selection(r, data, &shape->as.selection, width);
-    break;
-  case RWS_LAYOUT_MASK:
-    rws_read_masked(r, data, shape->as.mask, width);
-    break;
-  case RWS_LAYOUT_QR:
-    rws_read_qr(r, data, n, shape->rows);
-    break;
-  case RWS_LAYOUT_FIT:
-    rws_read_fit(r, data, n);
-    break;
-  case RWS_LAYOUT_GLM:
-    rws_read_glm(r, data, n);
-    break;
-  case RWS_LAYOUT_PREDICTION:
-    rws_read_prediction(r, data, n);
-    break;
-  case RWS_LAYOUT_PRODUCT:
-    rws_read_product(r, data, &shape->as.product);
-    break;
-  case RWS_LAYOUT_WIDE:
-    rws_read_wide(r, data, n, width, shape->rows);
-    break;
-  case RWS_LAYOUT_MATRIX:
-    rws_read_matrix(r, data, n, width, shape->rows, shape->distinct);
-    break;
-  case RWS_LAYOUT_CONTEXT:
-  case RWS_LAYOUT_LITERAL:
-    if (shape->layout == RWS_LAYOUT_CONTEXT)
-      rws_read_contexts(r, &shape->as.coded, data, width);
-    else
-      rws_get_bytes(r, data, size);
-    if (rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS))
-      rws_remember_mask(r, data, n, kind);
-    break;
-  }
-  rws_remember_literal(&r->histories, tag, data, size, 0, 0, 0, x);
-}
+RWS_CONSTANT(RWS_LGL)
+RWS_CONSTANT(RWS_INT)
+RWS_CONSTANT(RWS_REAL)
 
 /*
  * Call this ahead of allocating 'n' elements of 'size' bytes each, with
@@ -1015,30 +894,36 @@ static void check_large(rws_reader* r, R_xlen_t n, size_t size)
     rws_reader_check_ahead(r);
 }
 
-static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
+typedef struct atomic_result {
+  uint8_t tag RWS_FIXED;
+  SEXPTYPE type RWS_FIXED;
+  unsigned width RWS_FIXED RWS_AT_MOST(16)
+    RWS_WHERE(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || type == RAWSXP)
+    RWS_WHERE(type != LGLSXP || width == 4) RWS_WHERE(type != INTSXP || width == 4)
+    RWS_WHERE(type != REALSXP || width == 8) RWS_WHERE(type != CPLXSXP || width == 16)
+    RWS_WHERE(type == LGLSXP || type >= INTSXP) RWS_WHERE(type <= CPLXSXP || width == 1)
+    RWS_WHERE((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_LGL) || width == 4)
+    RWS_WHERE((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_INT) || width == 4)
+    RWS_WHERE((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_REAL) || width == 8);
+  size_t length RWS_AT_MOST(R_XLEN_T_MAX);
+  void* data RWS_HAS(length * width);
+  SEXP x;
+  R_xlen_t id;
+} atomic_result;
+
+/* Allocate and protect the vector after reading the dimensions of its
+   layout. read_atomic() releases it once its histories are complete. */
+RWS_RETURNS(length * v->width) RWS_ENSURES(length <= R_XLEN_T_MAX)
+static void* allocate_atomic(rws_reader* r, atomic_result* v, uint64_t length, bool literal)
 {
-  uint64_t length = rws_get_varint(r);
-  if (length == RWS_ROW_PIN_MARKER) {
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
-      rws_corrupt("invalid row pin");
-    rws_read_pins(r);
-    length = rws_get_varint(r);
-  }
-  int protected = 1;
-  if (length == RWS_RECYCLED_MARKER) {
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_RECYCLED) || type != REALSXP)
-      rws_corrupt("invalid recycled table");
-    PROTECT(rws_read_recycled(r, &length));
-    protected++;
-  }
-  uint8_t kind = tag & RWS_KIND_MASK;
-  atomic_shape shape;
-  length = read_atomic_shape(r, length, kind, width, &shape);
-  R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
-                                                    rws_check_count(r, length, width);
+  unsigned width = v->width;
+  SEXPTYPE type = v->type;
+  R_xlen_t n = literal ? rws_claim_count(r, length, width) : rws_check_count(r, length, width);
+  RWS_BOUND((uint64_t) n == length);
   check_large(r, n, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
-  R_xlen_t id = begin(r, x, tag);
+  v->x = x;
+  v->id = begin(r, x, v->tag);
 
   void* data;
   switch (type) {
@@ -1055,18 +940,249 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
     data = COMPLEX(x);
     break;
   default:
+    RWS_BOUND(type > CPLXSXP);
+    RWS_BOUND(width == 1);
     data = RAW(x);
     break;
   }
+  v->length = (size_t) n;
+  v->data = data;
+  return data;
+}
 
-  if (n)
-    read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
-  rws_remember_context(&r->histories, kind, data, (size_t) n, false, x);
+static void remember_atomic(rws_reader* r, const atomic_result* v, bool remember, bool mask)
+{
+  unsigned width = v->width;
+  uint8_t tag = v->tag, kind = tag & RWS_KIND_MASK;
+  size_t n = v->length;
+  void* data = v->data;
+  RWS_GHOST(size_t context_width = 4 * (kind == RWS_LGL || kind == RWS_INT) + 8 * (kind == RWS_REAL);)
+  RWS_BOUND(context_width <= width);
+  RWS_BOUND(n * context_width <= n * width);
+  if (n && mask && rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS))
+    rws_remember_mask(r, data, n, kind);
+  if (n && remember)
+    rws_remember_literal(&r->histories, tag, data, n * width, 0, 0, 0, v->x);
+  rws_remember_context(&r->histories, kind, data, n, false, v->x);
+}
 
+RWS_REQUIRES(!transposed || v->width == 4 || v->width == 8)
+static void read_payload_reference(rws_reader* r, atomic_result* v, bool transposed)
+{
+  uint8_t kind = v->tag & RWS_KIND_MASK;
+  unsigned width = v->width;
+  void* data;
+  const rws_payloads* cache = &r->histories.payloads;
+  unsigned slot = rws_get_u8(r);
+  if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
+    rws_corrupt("invalid payload reference");
+  uint64_t rows = transposed ? rws_get_varint(r) : 0;
+  const rws_payload* source = &cache->slots[slot];
+  size_t length = source->size / width;
+  RWS_BOUND(length * width <= source->size);
+  size_t size = length * width;
+  if (transposed) {
+    RWS_BOUND(width == 4 || width == 8);
+    if (rows < 2 || rows > length / 2 || length % rows)
+      rws_corrupt("invalid transpose dimensions");
+    RWS_BOUND(length == rows * (length / rows));
+    data = allocate_atomic(r, v, length, false);
+    rws_read_transpose(source->data, data, length, (size_t) rows, width);
+  } else {
+    data = allocate_atomic(r, v, length, false);
+    if (length)
+      memcpy(data, source->data, size);
+  }
+  if (length) {
+    rws_remember_reference(&r->histories, kind, data, size, v->x);
+    r->unpolled += size;
+    rws_reader_poll(r);
+  }
+}
+
+/* Keep each shape next to the allocation and the call that consumes it.
+   Only payload references and row maps have their own history rules. */
+RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || type == RAWSXP)
+RWS_REQUIRES(type != LGLSXP || width == 4) RWS_REQUIRES(type != INTSXP || width == 4)
+RWS_REQUIRES(type != REALSXP || width == 8) RWS_REQUIRES(type != CPLXSXP || width == 16)
+RWS_REQUIRES(type == LGLSXP || type >= INTSXP) RWS_REQUIRES(type <= CPLXSXP || width == 1)
+RWS_REQUIRES(width <= 16)
+RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_LGL) || width == 4)
+RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_INT) || width == 4)
+RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_REAL) || width == 8)
+RWS_REQUIRES(
+  (tag & RWS_KIND_MASK) < RWS_VALUE(RWS_LGL) || (tag & RWS_KIND_MASK) > RWS_VALUE(RWS_REAL) || width == 4 || width == 8
+)
+static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
+{
+  uint64_t marker = rws_get_varint(r);
+  if (marker == RWS_ROW_PIN_MARKER) {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid row pin");
+    rws_read_pins(r);
+    marker = rws_get_varint(r);
+  }
+  int protected = 1;
+  if (marker == RWS_RECYCLED_MARKER) {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_RECYCLED) || type != REALSXP)
+      rws_corrupt("invalid recycled table");
+    PROTECT(rws_read_recycled(r, &marker));
+    protected++;
+  }
+  uint8_t kind = tag & RWS_KIND_MASK;
+  atomic_result v;
+  v.tag = tag;
+  v.type = type;
+  v.width = width;
+  void* data;
+  uint64_t length;
+  bool remember = true;
+  bool mask = false;
+  bool numeric = kind == RWS_INT || kind == RWS_REAL;
+  RWS_BOUND(!numeric || width == 4 || width == 8);
+  switch (marker) {
+  case RWS_CONTEXT_MARKER: {
+    if (kind < RWS_LGL || kind > RWS_REAL)
+      rws_corrupt("invalid coded column");
+    rws_context_plan plan;
+    rws_context_shape(r, &plan, kind);
+    length = plan.rows;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_contexts(r, &plan, data, width);
+    mask = true;
+    break;
+  }
+  case RWS_SELECTION_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
+      rws_corrupt("invalid matrix selection");
+    rws_selection selection;
+    length = rws_selection_shape(r, width, &selection);
+    RWS_BOUND(selection.lines * selection.across == length);
+    RWS_BOUND(selection.width == width);
+    RWS_BOUND(selection.lines <= selection.source_lines && selection.source_lines <= RWS_SELECTION_MAX_LINES);
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_selection(r, data, &selection, width);
+    break;
+  }
+  case RWS_ROW_MAP_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_MAPS) || !numeric)
+      rws_corrupt("invalid row map");
+    const rws_source* mapped;
+    length = rws_row_shape(r, width, &mapped);
+    data = allocate_atomic(r, &v, length, false);
+    if (length) {
+      rws_read_rows(r, data, mapped, (size_t) length, width);
+      if (rws_has_feature(r->block_versions, RWS_VERSION_MAPPED_KEYS))
+        rws_cache_mapped(&r->histories, data, (size_t) length, width, v.x);
+    }
+    remember = false;
+    break;
+  }
+  case RWS_MASK_MARKER: {
+    const rws_mask* m = rws_mask_shape(r, kind);
+    length = m->rows;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_masked(r, data, m, width);
+    break;
+  }
+  case RWS_WIDE_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_WIDE) || !numeric)
+      rws_corrupt("invalid wide matrix");
+    rws_matrix_dimensions shape;
+    length = rws_wide_shape(r, &shape, width);
+    size_t rows = shape.rows;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_wide(r, data, (size_t) length, width, rows);
+    break;
+  }
+  case RWS_MATRIX_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) || !numeric)
+      rws_corrupt("invalid matrix row dictionary");
+    rws_matrix_dimensions shape;
+    length = rws_matrix_shape(r, &shape, width);
+    size_t rows = shape.rows, columns = shape.columns, distinct = shape.distinct;
+    RWS_BOUND(length <= RWS_MATRIX_MAX_BYTES && length == rows * columns);
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_matrix(r, data, (size_t) length, width, rows, columns, distinct);
+    break;
+  }
+  case RWS_QR_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_QR) || kind != RWS_REAL)
+      rws_corrupt("invalid QR matrix");
+    rws_matrix_dimensions shape;
+    length = rws_qr_shape(r, &shape);
+    size_t rows = shape.rows, columns = shape.columns;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_qr(r, data, rows, columns);
+    break;
+  }
+  case RWS_FIT_MARKER:
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_FIT) || kind != RWS_REAL)
+      rws_corrupt("invalid fit vector");
+    /* At least one step and more elements than steps. */
+    length = rws_get_varint(r);
+    if (length < 2)
+      rws_corrupt("invalid fit vector");
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_fit(r, data, (size_t) length);
+    break;
+  case RWS_GLM_MARKER:
+    if (kind != RWS_REAL)
+      rws_corrupt("invalid glm vector");
+    length = rws_glm_shape(r);
+    data = allocate_atomic(r, &v, length, false);
+    if (length)
+      rws_read_glm(r, data, (size_t) length);
+    break;
+  case RWS_PREDICTION_MARKER:
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
+      rws_corrupt("invalid linear prediction");
+    length = rws_get_varint(r);
+    if (length < RWS_KEY_MIN_ROWS || length > RWS_PREDICTION_MAX_ROWS)
+      rws_corrupt("invalid linear prediction length");
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_prediction(r, data, (size_t) length);
+    break;
+  case RWS_PRODUCT_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
+      rws_corrupt("invalid matrix product");
+    rws_product shape;
+    unsigned flags;
+    length = rws_product_shape(r, &shape, &flags);
+    RWS_BOUND(shape.rows * shape.columns == length);
+    RWS_BOUND(shape.terms <= RWS_DERIVED_BUDGET / 4);
+    RWS_BOUND(shape.columns > 0 && shape.columns <= RWS_PRODUCT_MAX_COLUMNS);
+    RWS_BOUND(shape.rows <= R_XLEN_T_MAX / shape.columns);
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_product(r, data, &shape, flags RWS_GHOST(, (size_t) length));
+    break;
+  }
+  case RWS_PAYLOAD_MARKER:
+  case RWS_TRANSPOSE_MARKER: {
+    if (!r->histories.payloads.enabled)
+      goto literal;
+    bool transposed = marker == RWS_TRANSPOSE_MARKER;
+    if (transposed && (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric))
+      rws_corrupt("invalid transpose reference");
+    read_payload_reference(r, &v, transposed);
+    remember = false;
+    break;
+  }
+  default:
+  literal:
+    length = marker;
+    data = allocate_atomic(r, &v, length, true);
+    if (length)
+      rws_get_bytes(r, data, (size_t) length * width);
+    mask = true;
+    break;
+  }
+
+  remember_atomic(r, &v, remember, mask);
   r->recycled = (rws_recycled) { 0 };
   UNPROTECT(protected);
-  finish_leaf(r, x, tag, id);
-  return x;
+  finish_leaf(r, v.x, tag, v.id);
+  return v.x;
 }
 
 /*
@@ -1079,6 +1195,7 @@ static inline const uint8_t* peek_varint(const uint8_t* p, const uint8_t* end, u
   uint64_t result = 0;
 
   for (int shift = 0; shift < 35; shift += 7) {
+    RWS_BOUND(p <= end);
     if (p == end)
       return NULL;
 
@@ -1108,6 +1225,7 @@ static bool scattered_strings(const uint8_t* cur, const uint8_t* end)
   uint64_t low = UINT64_MAX;
   uint64_t high = 0;
   for (int i = 0; i < 4; i++) {
+    RWS_BOUND(cur <= end);
     uint64_t value;
     cur = peek_varint(cur, end, &value);
     if (cur == NULL || (value != 0 && !(value & 1)))
@@ -1145,7 +1263,9 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
 
   const uint8_t* cur = r->cur;
   const uint8_t* end = r->end;
-  const SEXP* const* pages = string_pages(r);
+  const SEXP* first = r->strings.first;
+  const rws_string_page* pages = r->strings.directory;
+  RWS_GHOST(size_t room = r->strings.room;)
   const uint64_t n_strings = (uint64_t) r->strings.count;
   const SEXP na = NA_STRING;
 
@@ -1171,8 +1291,25 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
       if (value != 0 && (!(value & 1) || (value >> 1) >= n_strings))
         break;
 
-      SET_STRING_ELT(x, i, value == 0 ? na : string_at(pages, value >> 1));
+      SET_STRING_ELT(x, i, value == 0 ? na : string_at(first, pages, value >> 1, n_strings RWS_GHOST(, room)));
       cur += 1 + second + third;
+    }
+    r->cur = cur;
+    return i - start;
+  }
+
+  /* A single page needs neither a directory lookup nor prefetching.
+     Make that choice once for the whole run. */
+  if (n_strings <= RWS_PAGE_SIZE) {
+    R_xlen_t i = start;
+    for (; i < n; i++) {
+      RWS_BOUND(cur <= end);
+      uint64_t value;
+      const uint8_t* next = peek_varint(cur, end, &value);
+      if (next == NULL || (value != 0 && (!(value & 1) || (value >> 1) >= n_strings)))
+        break;
+      SET_STRING_ELT(x, i, value == 0 ? na : first[value >> 1]);
+      cur = next;
     }
     r->cur = cur;
     return i - start;
@@ -1186,6 +1323,7 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
   int used = 0;
   R_xlen_t i = start;
   for (; i < n; i++) {
+    RWS_BOUND(cur <= end);
     uint64_t value;
     const uint8_t* next = peek_varint(cur, end, &value);
     if (next == NULL)
@@ -1195,7 +1333,7 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
     if (value == 0)
       string = na;
     else if ((value & 1) != 0 && value >> 1 < n_strings)
-      string = string_at(pages, value >> 1);
+      string = string_at(first, pages, value >> 1, n_strings RWS_GHOST(, room));
     else
       break;
 
@@ -1310,8 +1448,8 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   r->unpolled += n * sizeof(uint32_t);
   rws_reader_poll(r);
 
-  rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   const SEXP* strings = STRING_PTR_RO(labels);
+  uint32_t highest = 0;
 
   /* A look as often as read_dictionary() has one, whose indices come a
      piece at a time: these were all counted above. */
@@ -1321,9 +1459,19 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
       R_CheckUserInterrupt();
 
     size_t end = n - start > piece ? start + piece : n;
-    for (size_t i = start; i < end; i++)
-      SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
+    for (size_t i = start; i < end; i++) {
+      uint32_t id = ids[i];
+      if (id >= shape->distinct)
+        rws_corrupt("invalid coded column");
+      if (id > highest)
+        highest = id;
+      SET_STRING_ELT(x, (R_xlen_t) i, strings[id]);
+    }
   }
+  /* A writer uses the last label. */
+  if (highest + 1 != shape->distinct)
+    rws_corrupt("invalid coded column");
+  rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   UNPROTECT(1);
 }
 
@@ -1336,12 +1484,11 @@ static SEXP read_date_numbers(rws_reader* r)
 
 /* Keep the 20,000 bytes of 'rows' off the stack while finish_strings()
    reads the attributes, which can themselves be dates. */
-static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, SEXP years, SEXP days, R_xlen_t n)
+RWS_TAKES(year, n) RWS_TAKES(day, n)
+static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, const int* year, const int* day, R_xlen_t n)
 {
   /* Each date is made once, and found here after. The table has a row of
      days for each year of the vector, 29 MiB if it has all of them. */
-  const int* year = INTEGER(years);
-  const int* day = INTEGER(days);
   uint16_t rows[RWS_DATE_YEARS] = { 0 };
   for (R_xlen_t i = 0; i < n; i++) {
     if (year[i] == NA_INTEGER)
@@ -1385,6 +1532,11 @@ static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, SEXP years, SEXP days
     }
     if (day[i] < 0 || day[i] >= 366)
       rws_corrupt("invalid date");
+    RWS_TRUSTED_BOUND(
+      year[i] >= 0 && year[i] < RWS_DATE_YEARS,
+      "the first loop checked the year of each date, and the years have not changed since"
+    );
+    RWS_TRUSTED_BOUND(rows[year[i]] < used, "the first loop saw the year, which was then given one of the rows in use");
     SEXP* string = &known[(size_t) rows[year[i]] * 366 + (size_t) day[i]];
     if (*string == NULL) {
       *string = rws_date_string((rws_day) { year[i], day[i] });
@@ -1412,7 +1564,9 @@ static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
-  fill_dates(r, x, years, days, n);
+  const int* year = INTEGER(years);
+  const int* day = INTEGER(days);
+  fill_dates(r, x, year, day, n);
   UNPROTECT(3);
   finish_strings(r, x, tag, id);
   return x;
@@ -1426,12 +1580,13 @@ typedef struct digits_entry {
 } digits_entry;
 
 typedef struct digits_table {
-  digits_entry* slots;
+  digits_entry* slots RWS_HAS(capacity);
   size_t capacity;    /* a power of two */
   size_t count;
   size_t steps;       /* from slot to slot, in all lookups so far */
   size_t limit;       /* of the steps before the table goes by the seed */
-  unsigned shift;
+  unsigned shift
+    RWS_WHERE(shift < 64 && (capacity == 0 || capacity - 1 == (0xffffffffffffffffULL >> shift)));
   bool seeded;
   PROTECT_INDEX held; /* protects 'slots' */
 } digits_table;
@@ -1443,6 +1598,7 @@ typedef struct digits_table {
  * first round without the seed can be undone, to pick doubles that the
  * second keeps close with any seed.
  */
+RWS_RETURNS_AT_MOST(0xffffffffffffffffULL >> shift) RWS_REQUIRES(shift < 64)
 static RWS_NOINLINE size_t seeded_slot(uint64_t bits, unsigned shift)
 {
   bits = (bits ^ rws_hash_seed) * UINT64_C(0x9e3779b97f4a7c15);
@@ -1456,16 +1612,19 @@ static RWS_NOINLINE size_t seeded_slot(uint64_t bits, unsigned shift)
  * with some spacings though, and numbers can be picked that all start at
  * one slot (#717), so a table that takes too many steps goes by the seed.
  */
-static inline size_t digits_slot(const digits_table* table, uint64_t bits)
+RWS_RETURNS_AT_MOST(0xffffffffffffffffULL >> shift) RWS_REQUIRES(shift < 64)
+static inline size_t digits_slot(uint64_t bits, unsigned shift, bool seeded)
 {
-  if (RWS_UNLIKELY(table->seeded))
-    return seeded_slot(bits, table->shift);
-  return (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> table->shift);
+  if (RWS_UNLIKELY(seeded))
+    return seeded_slot(bits, shift);
+  return (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
 }
 
+RWS_REQUIRES(table->capacity > 0) RWS_RETURNS(1) RWS_PRESERVES(table, capacity)
 static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
 {
-  size_t at = digits_slot(table, bits);
+  size_t at = digits_slot(bits, table->shift, table->seeded);
+  RWS_BOUND(at < table->capacity);
   while (table->slots[at].string != NULL && table->slots[at].bits != bits) {
     at = (at + 1) & (table->capacity - 1);
     table->steps++;
@@ -1473,21 +1632,25 @@ static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
   return &table->slots[at];
 }
 
-/* Move the numbers to 2^bits slots. */
-static RWS_NOINLINE void move_digits(digits_table* table, unsigned bits, bool seeded)
+/* The high bits of the hash select one of the new slots. */
+RWS_ENSURES(table->capacity > 0)
+static RWS_NOINLINE void move_digits(digits_table* table, unsigned shift, bool seeded)
 {
-  digits_table old = *table;
-  size_t bytes = sizeof(digits_entry) << bits;
+  size_t capacity = rws_slot_capacity(shift, sizeof(digits_entry));
+  size_t bytes = capacity * sizeof(digits_entry);
   SEXP room = Rf_allocVector(RAWSXP, (R_xlen_t) bytes);
-  table->slots = (digits_entry*) RAW(room);
-  table->capacity = (size_t) 1 << bits;
-  table->shift = 64 - bits;
+  digits_entry* slots = (digits_entry*) RAW(room);
+  digits_entry* old = table->slots;
+  size_t previous = table->capacity;
+  table->capacity = capacity;
+  table->shift = shift;
+  table->slots = slots;
   table->seeded = seeded;
-  memset(table->slots, 0, bytes);
+  memset(slots, 0, bytes);
 
-  for (size_t i = 0; i < old.capacity; i++) {
-    if (old.slots[i].string != NULL)
-      *probe_digits(table, old.slots[i].bits) = old.slots[i];
+  for (size_t i = 0; i < previous; i++) {
+    if (old[i].string != NULL)
+      *probe_digits(table, old[i].bits) = old[i];
   }
   REPROTECT(room, table->held);
 }
@@ -1496,30 +1659,34 @@ static RWS_NOINLINE void move_digits(digits_table* table, unsigned bits, bool se
    column with few numbers keeps one that fits the cache, however long it
    is. The limit is well over the step or so that a lookup takes from a
    random slot. */
+RWS_ENSURES(table->capacity > 0)
 static void start_digits(digits_table* table, size_t n)
 {
   table->limit = 8 * n;
-  move_digits(table, 10, false);
+  move_digits(table, 64 - 10, false);
 }
 
 /* The entry of a number, without a string if this is its first use. */
+RWS_REQUIRES(table->capacity > 0) RWS_ENSURES(table->capacity > 0) RWS_RETURNS(1)
 static inline digits_entry* find_digits(digits_table* table, uint64_t bits)
 {
   if (RWS_UNLIKELY(table->steps > table->limit) && !table->seeded)
-    move_digits(table, 64 - table->shift, true);
+    move_digits(table, table->shift, true);
   return probe_digits(table, bits);
 }
 
 /* Fill the entry that find_digits() gave for a number's first use. */
+RWS_REQUIRES(table->capacity > 0) RWS_ENSURES(table->capacity > 0)
 static inline void add_digits(digits_table* table, digits_entry* entry, uint64_t bits, SEXP string)
 {
   *entry = (digits_entry) { bits, string };
   if (++table->count * 2 > table->capacity)
-    move_digits(table, 64 - table->shift + 1, table->seeded);
+    move_digits(table, table->shift - 1, table->seeded);
 }
 
 /* The bits of number 'i' of a column: an int's, or a double's. */
-static inline uint64_t digits_bits(const uint8_t* data, size_t i, bool real)
+RWS_TAKES(data, 4 * n + 4 * n * real) RWS_REQUIRES(i < n)
+static inline uint64_t digits_bits(const uint8_t* data, size_t i, bool real RWS_GHOST(, size_t n))
 {
   if (real) {
     uint64_t bits;
@@ -1533,6 +1700,7 @@ static inline uint64_t digits_bits(const uint8_t* data, size_t i, bool real)
 }
 
 /* For tests: the steps that a table takes for a column of these numbers. */
+RWS_TAKES(data, 4 * n + 4 * n * real)
 double rws_digits_steps(const uint8_t* data, size_t n, bool real)
 {
   digits_table table = { 0 };
@@ -1540,7 +1708,8 @@ double rws_digits_steps(const uint8_t* data, size_t n, bool real)
   start_digits(&table, n);
 
   for (size_t i = 0; i < n; i++) {
-    uint64_t bits = digits_bits(data, i, real);
+    RWS_BOUND(table.capacity > 0);
+    uint64_t bits = digits_bits(data, i, real RWS_GHOST(, n));
     digits_entry* entry = find_digits(&table, bits);
     if (entry->string == NULL)
       add_digits(&table, entry, bits, NA_STRING);
@@ -1551,22 +1720,67 @@ double rws_digits_steps(const uint8_t* data, size_t n, bool real)
 }
 
 /* The string of a number with the bits that digits_bits() gives. */
+RWS_REQUIRES(shape->width <= RWS_DIGITS_MAX)
+RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
 static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
 {
   if (bits == (real ? RWS_DIGITS_NA : (uint32_t) NA_INTEGER))
     return NA_STRING;
 
-  double value;
-  if (real)
+  uint64_t number;
+  if (real) {
+    /* Check the range of exact integers before the cast. This excludes
+       NaNs, and the sign bit excludes minus zero as well. */
+    double value;
     memcpy(&value, &bits, sizeof(value));
-  else
-    value = (int32_t) (uint32_t) bits;
+    if (!(value >= 0 && value < 0x1p53) || bits >> 63)
+      rws_corrupt("invalid number for a string of digits");
+    number = (uint64_t) value;
+    if ((double) number != value)
+      rws_corrupt("invalid number for a string of digits");
+  } else {
+    number = (uint64_t) (int32_t) (uint32_t) bits;
+  }
 
-  /* 1e15 is 10^RWS_DIGITS_MAX. The comparisons are false for NaN, and
-     minus zero has the sign bit. */
-  if (!(value >= 0 && value < 1e15) || value != (double) (uint64_t) value || bits >> 63)
+  /* 10^RWS_DIGITS_MAX. A negative int is larger still as an unsigned. */
+  if (number >= UINT64_C(1000000000000000))
     rws_corrupt("invalid number for a string of digits");
-  return rws_digits_string(shape, (uint64_t) value);
+  return rws_digits_string(shape, number);
+}
+
+RWS_TAKES(data, 4 * n + 4 * n * real) RWS_REQUIRES(n <= RWS_DIGITS_ROWS)
+RWS_REQUIRES(shape->width <= RWS_DIGITS_MAX)
+RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
+static void fill_digits(rws_reader* r, SEXP x, const uint8_t* data, size_t n, const rws_digits* shape, bool real,
+                        bool repeat)
+{
+  digits_table table = { 0 };
+  PROTECT_WITH_INDEX(R_NilValue, &table.held);
+  if (repeat)
+    start_digits(&table, n);
+
+  for (size_t i = 0; i < n; i++) {
+    r->unpolled += shape->prefix + RWS_DIGITS_MAX + shape->suffix;
+    rws_reader_poll(r);
+
+    uint64_t bits = digits_bits(data, i, real RWS_GHOST(, n));
+    digits_entry* entry = NULL;
+    if (table.capacity != 0) {
+      entry = find_digits(&table, bits);
+      if (entry->string != NULL) {
+        SET_STRING_ELT(x, (R_xlen_t) i, entry->string);
+        continue;
+      }
+    }
+
+    SEXP string = make_digits(shape, bits, real);
+    SET_STRING_ELT(x, (R_xlen_t) i, string);
+    if (string != NA_STRING)
+      remember_string(r, string, NULL);
+    if (entry != NULL)
+      add_digits(&table, entry, bits, string);
+  }
+  UNPROTECT(1);
 }
 
 /* Keep the digit buffers out of the frame of ordinary character vectors. */
@@ -1577,15 +1791,14 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
 
   uint8_t form = rws_get_u8(r);
   bool repeat = (form & RWS_DIGITS_REPEAT) != 0;
-  rws_digits shape;
-  shape.width = form & ~RWS_DIGITS_REPEAT;
-  shape.prefix = rws_get_u8(r);
-  shape.suffix = rws_get_u8(r);
-  if (shape.width < 1 || shape.width > RWS_DIGITS_MAX || shape.prefix > RWS_DIGITS_AFFIX_MAX ||
-      shape.suffix > RWS_DIGITS_AFFIX_MAX)
+  unsigned width = form & ~RWS_DIGITS_REPEAT;
+  unsigned prefix = rws_get_u8(r);
+  unsigned suffix = rws_get_u8(r);
+  if (width < 1 || width > RWS_DIGITS_MAX || prefix > RWS_DIGITS_AFFIX_MAX || suffix > RWS_DIGITS_AFFIX_MAX)
     rws_corrupt("invalid shape for strings of digits");
-  rws_get_bytes(r, shape.affix, shape.prefix + shape.suffix);
-  for (unsigned i = 0; i < shape.prefix + shape.suffix; i++) {
+  rws_digits shape;
+  rws_get_bytes(r, shape.affix, prefix + suffix);
+  for (unsigned i = 0; i < prefix + suffix; i++) {
     if (shape.affix[i] == 0 || (unsigned char) shape.affix[i] > 127)
       rws_corrupt("invalid text around digits");
   }
@@ -1601,34 +1814,12 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
 
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
-  digits_table table = { 0 };
-  PROTECT_WITH_INDEX(R_NilValue, &table.held);
-  if (repeat)
-    start_digits(&table, (size_t) n);
-
-  const uint8_t* data = DATAPTR_RO(numbers);
-  for (R_xlen_t i = 0; i < n; i++) {
-    r->unpolled += shape.prefix + RWS_DIGITS_MAX + shape.suffix;
-    rws_reader_poll(r);
-
-    uint64_t bits = digits_bits(data, (size_t) i, real);
-    digits_entry* entry = NULL;
-    if (repeat) {
-      entry = find_digits(&table, bits);
-      if (entry->string != NULL) {
-        SET_STRING_ELT(x, i, entry->string);
-        continue;
-      }
-    }
-
-    SEXP string = make_digits(&shape, bits, real);
-    SET_STRING_ELT(x, i, string);
-    if (string != NA_STRING)
-      remember_string(r, string, NULL);
-    if (repeat)
-      add_digits(&table, entry, bits, string);
-  }
-  UNPROTECT(3);
+  const uint8_t* data = real ? (const uint8_t*) REAL(numbers) : (const uint8_t*) INTEGER(numbers);
+  shape.width = width;
+  shape.prefix = prefix;
+  shape.suffix = suffix;
+  fill_digits(r, x, data, (size_t) n, &shape, real, repeat);
+  UNPROTECT(2);
   finish_strings(r, x, tag, id);
   return x;
 }
@@ -1639,14 +1830,19 @@ static SEXP read_string_rows(rws_reader* r, uint8_t tag)
   if (!rws_has_feature(r->block_versions, RWS_VERSION_STRING_ROWS))
     rws_corrupt("invalid row map");
 
-  const SEXP* source;
-  size_t n = rws_string_row_shape(r, &source);
+  const rws_source* key = rws_string_row_shape(r);
+  const rws_row_map* map = &r->histories.derived->map;
+  size_t n = map->rows, rows = map->source_rows;
+  if (rows > key->bytes / sizeof(SEXP))
+    rws_corrupt("invalid row map dimensions");
+  const uint32_t* index = map->index;
+  const SEXP* source = (const SEXP*) key->data;
   SEXP x = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) n));
   R_xlen_t id = begin(r, x, tag);
-  const uint32_t* index = r->histories.derived->map.index;
   for (size_t i = 0; i < n; i++) {
+    bool ahead = i + 16 < n;
     /* as RWS_STRING_BATCH does: the strings can be far apart in memory */
-    if (i + 16 < n)
+    if (ahead)
       RWS_PREFETCH(source[index[i + 16]]);
     SET_STRING_ELT(x, (R_xlen_t) i, source[index[i]]);
   }
@@ -1743,6 +1939,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 }
 
 /* The positions of the elements of a list, after RWS_LIST_ORDER_MARKER. */
+RWS_ENSURES(XLENGTH(result) == length)
 static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
 {
   if (length == 0 || length > 256)
@@ -1761,29 +1958,13 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
   return places;
 }
 
-/* The runs of one group among the groups of 'rows' rows, each of which is
-   checked to be a group of a list of 'n' elements. */
-static size_t group_runs(rws_reader* r, const int* group, size_t rows, R_xlen_t n)
-{
-  size_t runs = 0;
-  int previous = 0;
-  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
-    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    bool valid = true;
-    for (size_t i = start; i < end; i++) {
-      /* one comparison for both ends and for the missing value */
-      valid &= (uint32_t) group[i] - 1 < (uint32_t) n;
-      runs += group[i] != previous;
-      previous = group[i];
-    }
-    if (!valid)
-      rws_corrupt("invalid group of a row");
-
-    r->unpolled += (end - start) * sizeof(int);
-    rws_reader_poll(r);
-  }
-  return runs;
-}
+/* The count made on the first pass becomes the capacity of a group.
+   On the second pass 'used' counts how many rows have been placed. */
+typedef struct row_slot {
+  int* data RWS_HAS(capacity);
+  uint32_t capacity;
+  uint32_t used;
+} row_slot;
 
 /*
  * Counting the rows of each group, and then giving each row its place in
@@ -1793,11 +1974,12 @@ static size_t group_runs(rws_reader* r, const int* group, size_t rows, R_xlen_t 
  * short, a loop over each run would end unpredictably, and the rows go one
  * by one.
  */
-static void count_rows(const int* group, size_t start, size_t end, bool by_run, int* count)
+RWS_TAKES(group, end) RWS_TAKES_RANGE(group, 1, n) RWS_TAKES(slots, n)
+static void count_rows(const int* group, size_t start, size_t end, bool by_run, row_slot* slots RWS_GHOST(, size_t n))
 {
   if (!by_run) {
     for (size_t i = start; i < end; i++)
-      count[group[i] - 1]++;
+      slots[(uint32_t) group[i] - 1].used++;
     return;
   }
 
@@ -1806,27 +1988,115 @@ static void count_rows(const int* group, size_t start, size_t end, bool by_run, 
     size_t from = i++;
     while (i < end && group[i] == g)
       i++;
-    count[g - 1] += (int) (i - from);
+    slots[(uint32_t) g - 1].used += (uint32_t) (i - from);
   }
 }
 
-/* 'next' has where the next row number of each group goes. */
-static void place_rows(const int* group, size_t start, size_t end, bool by_run, int** next)
+RWS_TAKES(group, end) RWS_TAKES_RANGE(group, 1, n) RWS_TAKES(slots, n)
+static void place_rows(const int* group, size_t start, size_t end, bool by_run, row_slot* slots RWS_GHOST(, size_t n))
 {
   if (!by_run) {
-    for (size_t i = start; i < end; i++)
-      *next[group[i] - 1]++ = (int) (i + 1);
+    for (size_t i = start; i < end; i++) {
+      row_slot* slot = &slots[(uint32_t) group[i] - 1];
+      if (RWS_UNLIKELY(slot->used >= slot->capacity))
+        rws_corrupt("invalid group of a row");
+      slot->data[slot->used++] = (int) (i + 1);
+    }
     return;
   }
 
   for (size_t i = start; i < end;) {
     int g = group[i];
-    int* at = next[g - 1];
-    do
-      *at++ = (int) ++i;
-    while (i < end && group[i] == g);
-    next[g - 1] = at;
+    row_slot* slot = &slots[(uint32_t) g - 1];
+    uint32_t used = slot->used;
+    if (RWS_UNLIKELY(used >= slot->capacity))
+      rws_corrupt("invalid group of a row");
+    size_t limit = i + (slot->capacity - used);
+    if (limit > end)
+      limit = end;
+    do {
+      slot->data[used++] = (int) ++i;
+    } while (i < limit && group[i] == g);
+    slot->used = used;
   }
+}
+
+/* Check the group of every row as we count runs. Both subsequent
+   passes take only rows of the same, checked array. */
+RWS_TAKES(group, rows) RWS_CHECKS_RANGE(group, 1, n)
+RWS_REQUIRES(rows <= INT_MAX && n <= rows)
+static SEXP partition(rws_reader* r, uint8_t tag, uint8_t flags, const int* group, size_t rows, uint32_t n)
+{
+  size_t runs = 0;
+  int previous = 0;
+  size_t i = 0;
+  while (i < rows) {
+    size_t start = i;
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    bool valid = true;
+    do {
+      /* one comparison for both ends and for the missing value */
+      valid &= (uint32_t) group[i] - 1 < n;
+      RWS_CHECKED_AT(group, i, valid);
+      runs += group[i] != previous;
+      previous = group[i];
+    } while (++i < end);
+    if (!valid)
+      rws_corrupt("invalid group of a row");
+
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+  bool by_run = runs <= rows / 8;
+
+  SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(row_slot)));
+  row_slot* slots = (row_slot*) RAW(places);
+  if (n != 0)
+    memset(slots, 0, (size_t) n * sizeof(row_slot));
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    count_rows(group, start, end, by_run, slots RWS_GHOST(, (size_t) n));
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+
+  SEXP x = Rf_allocVector(VECSXP, n);
+  keep(r, x);
+  R_xlen_t id = begin(r, x, tag);
+
+  bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
+  for (R_xlen_t g = 0; g < n; g++) {
+    row_slot* slot = &slots[g];
+    uint32_t count = slot->used;
+    SEXP element = Rf_allocVector(INTSXP, count);
+    SET_VECTOR_ELT(x, g, element);
+    if (flags & RWS_PARTITION_IDS)
+      begin(r, element, RWS_INT | RWS_FLAG_SHARED);
+    if (growable)
+      rws_set_growable(element);
+    int* data = INTEGER(element);
+    slot->capacity = count;
+    slot->data = data;
+    slot->used = 0;
+
+    /* an empty one has no rows to count, and takes as long to make */
+    r->unpolled += sizeof(SEXP);
+    rws_reader_poll(r);
+  }
+
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    place_rows(group, start, end, by_run, slots RWS_GHOST(, (size_t) n));
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+  UNPROTECT(1);
+
+  size_t reach = r->reach.n_pending;
+  finish(r, x, tag, id);
+  settle_reach(r, id, reach);
+  release(r, 1);
+  return x;
 }
 
 /* A list of row numbers, after RWS_PARTITION_MARKER: see write_partition(). */
@@ -1848,54 +2118,8 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
   size_t rows = (size_t) XLENGTH(groups);
   if (rows > INT_MAX || length > rows)
     rws_corrupt("invalid length of a list of row numbers");
-  R_xlen_t n = (R_xlen_t) length;
-  const int* group = DATAPTR_RO(groups);
-  bool by_run = group_runs(r, group, rows, n) <= rows / 8;
-
-  SEXP counts = PROTECT(Rf_allocVector(INTSXP, n));
-  int* count = INTEGER(counts);
-  if (n != 0)
-    memset(count, 0, (size_t) n * sizeof(int));
-  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
-    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    count_rows(group, start, end, by_run, count);
-    r->unpolled += (end - start) * sizeof(int);
-    rws_reader_poll(r);
-  }
-
-  SEXP x = Rf_allocVector(VECSXP, n);
-  keep(r, x);
-  R_xlen_t id = begin(r, x, tag);
-
-  SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(int*)));
-  int** next = (int**) RAW(places);
-  bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
-  for (R_xlen_t i = 0; i < n; i++) {
-    SEXP element = Rf_allocVector(INTSXP, count[i]);
-    SET_VECTOR_ELT(x, i, element);
-    if (flags & RWS_PARTITION_IDS)
-      begin(r, element, RWS_INT | RWS_FLAG_SHARED);
-    if (growable)
-      rws_set_growable(element);
-    next[i] = INTEGER(element);
-
-    /* an empty one has no rows to count, and takes as long to make */
-    r->unpolled += sizeof(SEXP);
-    rws_reader_poll(r);
-  }
-
-  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
-    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    place_rows(group, start, end, by_run, next);
-    r->unpolled += (end - start) * sizeof(int);
-    rws_reader_poll(r);
-  }
-  UNPROTECT(3);
-
-  size_t reach = r->reach.n_pending;
-  finish(r, x, tag, id);
-  settle_reach(r, id, reach);
-  release(r, 1);
+  SEXP x = partition(r, tag, flags, INTEGER(groups), rows, (uint32_t) length);
+  UNPROTECT(1);
   return x;
 }
 
@@ -1920,6 +2144,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
       rws_corrupt("unexpected list order");
     length = rws_get_varint(r);
     places = read_list_order(r, length);
+    RWS_GHOST(order.length = length;)
     order.places = RAW(places);
     keep(r, places);
   }
@@ -1959,34 +2184,12 @@ static SEXP new_cell(uint8_t type)
   }
 }
 
-/* Read one run of cells, keeping the first alive until the caller links it. */
-static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
+RWS_TAKES(types, n) RWS_REQUIRES(n > 0 && n <= R_XLEN_T_MAX)
+static SEXP fill_cells(rws_reader* r, uint8_t tag, uint8_t shape, const uint8_t* types, R_xlen_t n, SEXP* last)
 {
-  if (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4))
-    rws_corrupt("invalid item flags");
-
-  R_xlen_t n = rws_get_count(r, 2);
-  if (n == 0)
-    rws_corrupt("empty pairlist");
-
-  uint8_t shape = rws_get_u8(r);
-  if (shape > RWS_SHAPE_DOTS)
-    rws_corrupt("invalid pairlist shape");
-
-  SEXP types = R_NilValue;
-  if (shape == RWS_SHAPE_MIXED) {
-    types = PROTECT(Rf_allocVector(RAWSXP, n));
-    rws_get_bytes(r, RAW(types), (size_t) n);
-
-    for (R_xlen_t i = 0; i < n; i++) {
-      if (RAW(types)[i] > RWS_SHAPE_DOTS || RAW(types)[i] == RWS_SHAPE_MIXED)
-        rws_corrupt("invalid pairlist shape");
-    }
-  }
-
   /* Register the head before reading its contents, then make later cells
      as their contents are read. A truncated run creates only a short list. */
-  SEXP x = PROTECT(new_cell(types != R_NilValue ? RAW(types)[0] : shape));
+  SEXP x = PROTECT(new_cell(types ? types[0] : shape));
   keep(r, x);
   UNPROTECT(1);
 
@@ -2018,13 +2221,42 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
       read_attributes(r, cell, -1);
     *last = cell;
     if (i + 1 < n) {
-      uint8_t type = types != R_NilValue ? RAW(types)[i + 1] : RWS_SHAPE_LIST;
+      uint8_t type = types ? types[i + 1] : RWS_SHAPE_LIST;
       SEXP next = new_cell(type);
       SETCDR(cell, next);
       cell = next;
     }
   }
-  if (types != R_NilValue)
+  return x;
+}
+
+/* Read one run of cells, keeping the first alive until the caller links it. */
+static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
+{
+  if (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4))
+    rws_corrupt("invalid item flags");
+
+  R_xlen_t n = rws_get_count(r, 2);
+  if (n == 0)
+    rws_corrupt("empty pairlist");
+
+  uint8_t shape = rws_get_u8(r);
+  if (shape > RWS_SHAPE_DOTS)
+    rws_corrupt("invalid pairlist shape");
+
+  uint8_t* types = NULL;
+  if (shape == RWS_SHAPE_MIXED) {
+    types = RAW(PROTECT(Rf_allocVector(RAWSXP, n)));
+    rws_get_bytes(r, types, (size_t) n);
+
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (types[i] > RWS_SHAPE_DOTS || types[i] == RWS_SHAPE_MIXED)
+        rws_corrupt("invalid pairlist shape");
+    }
+  }
+
+  SEXP x = fill_cells(r, tag, shape, types, n, last);
+  if (types)
     UNPROTECT(1);
   return x;
 }
@@ -2067,6 +2299,7 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   /* each head is complete once the heads after it are */
   while (r->n_open > mark) {
     size_t head = r->n_open - 1;
+    RWS_GHOST(size_t capacity = r->open_capacity;)
     R_xlen_t id = r->open_ids[head];
     if (packed != NULL) {
       rws_unrestored* entry = find_unrestored(r, id);
@@ -2077,6 +2310,10 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
       /* Drop the reservation when nothing has been recorded since. */
       r->n_unrestored--;
     }
+    RWS_TRUSTED_BOUND(
+      r->open_capacity == capacity,
+      "the stores since are to 'unrestored', which is memory of its own, and to n_unrestored"
+    );
     size_t reach = r->open_reach[head];
     close_objects(r, head);
     settle_reach(r, id, reach);
@@ -2107,6 +2344,7 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
  * Go by the id and not by the type: an object can be wrapped as a value of
  * the type that is needed, and different objects as the same value.
  */
+RWS_PRESERVES(r, open_capacity)
 static void require_restored(rws_reader* r, rws_unrestored* entry, const char* role)
 {
   /* An environment in a default can hold the function itself. In that
@@ -2451,6 +2689,7 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
 {
   R_xlen_t n = XLENGTH(names);
   SEXP first = PROTECT(Rf_match(names, names, 0));
+  RWS_TRUSTED_BOUND(XLENGTH(first) == n, "Rf_match() gives a place for each of the names that it is asked for");
   /* a workspace follows the same name, whatever the table */
   bool hashed = !workspace && rws_env_hash_size(env) != 0;
   /* Methods run while reading values can lock the destination. */
@@ -2490,29 +2729,41 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
   UNPROTECT(1);
 }
 
+typedef struct staged_bindings {
+  SEXP list;
+  SEXP flags;
+  R_xlen_t count RWS_WHERE(count <= XLENGTH(flags) && XLENGTH(flags) > 0);
+} staged_bindings;
+
 /*
- * Add the 'i'th visible binding of a workspace to 'staged', as what
+ * Add the next visible binding of a workspace to 'staged', as what
  * make_binding() makes it of: a cell tagged with its name, holding 'x',
  * and for a promise also its code and environment. Its flags go in a
  * list of their own. The lists start short and double, so a count that
  * corrupt input claims costs memory only as its bindings are read.
  */
-static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
+static void stage_binding(staged_bindings* staged, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
 {
-  SEXP cells = VECTOR_ELT(staged, 1);
-  R_xlen_t capacity = XLENGTH(cells);
+  SEXP cells = VECTOR_ELT(staged->list, 1);
+  R_xlen_t i = staged->count;
+  R_xlen_t capacity = XLENGTH(staged->flags);
+  Rbyte* held = RAW(staged->flags);
   if (i == capacity) {
     SEXP grown = PROTECT(Rf_allocVector(VECSXP, 2 * capacity));
     for (R_xlen_t j = 0; j < capacity; j++)
       SET_VECTOR_ELT(grown, j, VECTOR_ELT(cells, j));
-    SET_VECTOR_ELT(staged, 1, grown);
+    SET_VECTOR_ELT(staged->list, 1, grown);
     UNPROTECT(1);
     cells = grown;
 
     SEXP grown_flags = Rf_allocVector(RAWSXP, 2 * capacity);
-    memcpy(RAW(grown_flags), RAW(VECTOR_ELT(staged, 3)), (size_t) capacity);
-    SET_VECTOR_ELT(staged, 3, grown_flags);
+    Rbyte* dest = RAW(grown_flags);
+    memcpy(dest, held, (size_t) capacity);
+    SET_VECTOR_ELT(staged->list, 3, grown_flags);
+    staged->flags = grown_flags;
+    held = dest;
   }
+  staged->count = i + 1;
 
   unsigned type = flags & RWS_BINDING_TYPE_MASK;
   bool promise = type == RWS_BINDING_DELAYED || type == RWS_BINDING_FORCED;
@@ -2520,7 +2771,7 @@ static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP
   SEXP cell = Rf_cons(x, parts);
   SET_TAG(cell, sym);
   SET_VECTOR_ELT(cells, i, cell);
-  RAW(VECTOR_ELT(staged, 3))[i] = flags;
+  held[i] = flags;
 }
 
 /* The hash table space that the input allows the tables it makes; see
@@ -2549,11 +2800,14 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
 
-  R_xlen_t staged_count = 0;
+  staged_bindings bindings = { 0 };
   if (workspace) {
     SET_VECTOR_ELT(staged, 0, names);
     SET_VECTOR_ELT(staged, 1, Rf_allocVector(VECSXP, n < 64 ? n : 64));
-    SET_VECTOR_ELT(staged, 3, Rf_allocVector(RAWSXP, n < 64 ? n : 64));
+    SEXP flags = Rf_allocVector(RAWSXP, n < 64 ? n : 64);
+    SET_VECTOR_ELT(staged, 3, flags);
+    if (n > 0)
+      bindings = (staged_bindings) { staged, flags, 0 };
   }
 
   SEXP cells = R_NilValue;
@@ -2729,7 +2983,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     release(r, kept);
 
     if (workspace && !hidden) {
-      stage_binding(staged, staged_count++, sym, flags, x, code, eval_env);
+      stage_binding(&bindings, sym, flags, x, code, eval_env);
     } else {
       if (type == RWS_BINDING_ACTIVE) {
         /* R refuses to turn an ordinary binding into an active one,
@@ -2816,6 +3070,10 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
   SEXP cells = VECTOR_ELT(staged, 1);
   SEXP shadowed = VECTOR_ELT(staged, 2);
   const Rbyte* flags = RAW(VECTOR_ELT(staged, 3));
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(flags) >= (size_t) XLENGTH(cells),
+    "read_bindings() makes the cells and the flags equally long, and stage_binding() doubles the two together"
+  );
 
   /* past the last cell is room that the list grew into but did not use */
   R_xlen_t n = 0;
@@ -3033,6 +3291,10 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  RWS_TRUSTED_BOUND(
+    reach <= r->reach.pending_capacity,
+    "'reach' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   r->reach.n_pending = reach;
   release(r, 2);
   return x;
@@ -3095,6 +3357,10 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  RWS_TRUSTED_BOUND(
+    reach <= r->reach.pending_capacity,
+    "'reach' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   r->reach.n_pending = reach;
   release(r, 1);
   return x;
@@ -3111,6 +3377,10 @@ static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  RWS_TRUSTED_BOUND(
+    reach <= r->reach.pending_capacity,
+    "'reach' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   r->reach.n_pending = reach;
   release(r, 1);
   return x;
@@ -3318,6 +3588,7 @@ typedef struct native_input {
  * marked as ASCII could be converted to another. In every other case the
  * histories are copied, at worst for nothing.
  */
+RWS_TAKES(data, n)
 static void watch_for_altrep(native_input* in, const void* data, int n)
 {
   uint32_t word = 0;
@@ -3364,6 +3635,7 @@ static void watch_for_altrep(native_input* in, const void* data, int n)
     before_handover(in->r);
 }
 
+RWS_TAKES(data, n)
 static void native_get_bytes(R_inpstream_t stream, void* data, int n)
 {
   native_input* in = stream->data;
@@ -3395,10 +3667,11 @@ static SEXP native_persistent_object(SEXP name, SEXP handle)
   if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1)
     rws_corrupt("invalid persistent name");
 
+  SEXP string = STRING_ELT(name, 0);
+  const char* text = CHAR(string);
   char* end;
-  const char* text = CHAR(STRING_ELT(name, 0));
   unsigned long long index = strtoull(text, &end, 10);
-  if (end == text || *end != '\0' || index >= (unsigned long long) XLENGTH(in->hooks))
+  if (end == text || end != text + LENGTH(string) || index >= (unsigned long long) XLENGTH(in->hooks))
     rws_corrupt("invalid persistent name");
 
   return VECTOR_ELT(in->hooks, (R_xlen_t) index);
@@ -3676,7 +3949,11 @@ static SEXP read_item(rws_reader* r)
 
 static bool same_name(const char* a, const char* b)
 {
+  RWS_GHOST(size_t left = strlen(b);)
   for (; *a != '\0' && *b != '\0'; a++, b++) {
+    RWS_BOUND(left > 0);
+    RWS_BOUND(RWS_ROOM(b) > left);
+    RWS_GHOST(--left;)
     char x = *a >= 'a' && *a <= 'z' ? (char) (*a - 'a' + 'A') : *a;
     char y = *b >= 'a' && *b <= 'z' ? (char) (*b - 'a' + 'A') : *b;
     if (x != y)
@@ -3703,6 +3980,7 @@ static void set_translation(rws_reader* r)
     r->native_mark = CE_LATIN1;
 }
 
+RWS_TAKES(versions, RWS_WRITER_BYTES)
 void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions)
 {
   uint8_t writer[UINT8_MAX];
@@ -3730,6 +4008,7 @@ void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions)
   }
 }
 
+RWS_REQUIRES(r != 0)
 uint8_t rws_read_header(rws_reader* r)
 {
   rws_header header = rws_decode_header(r);

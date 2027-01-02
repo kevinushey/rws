@@ -251,6 +251,7 @@ static void write_attributes(rws_writer* w, SEXP x)
 /* Sample nine words from the first through the last, even for a raw
    vector whose length is not a multiple of eight. A match only tells
    us which vector to compare in full. */
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8)
 static uint64_t payload_sample(const uint8_t* data, size_t size)
 {
   uint64_t hash = 0;
@@ -394,6 +395,7 @@ static size_t payload_width(uint8_t kind)
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
 /* The slot of an earlier payload with the same bytes, or -1. */
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8)
 static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
 {
   bool sample = cache->sampled;
@@ -416,6 +418,7 @@ static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* 
   return -1;
 }
 
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8)
 static bool payload_reference(
   rws_writer* w,
   uint8_t kind,
@@ -465,10 +468,10 @@ static void finish_literal(rws_writer* w)
 }
 
 typedef struct atomic_vector {
-  const void* data;
-  size_t n;
+  size_t n RWS_AT_MOST(R_XLEN_T_MAX);
   size_t size; /* bytes, including both halves of complex elements */
-  unsigned width; /* for block compression */
+  const void* data RWS_HAS(size);
+  unsigned width RWS_AT_MOST(16) RWS_WHERE(n * width <= size); /* for block compression */
   uint8_t kind;
   uint32_t rows;
   const rws_fit* fit; /* the list that this is the effects or the residuals of, or NULL */
@@ -506,6 +509,8 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
  * whether it beats the ordinary blocks. Its plan is then in the working
  * space, and the search takes another.
  */
+RWS_TAKES(data, 8 * n) RWS_REQUIRES(rows > 0 && rows <= R_XLEN_T_MAX)
+RWS_TAKES(tried, 1) RWS_TAKES(dictionary, 1)
 static size_t plan_replay(
   rws_writer* w,
   const void* data,
@@ -762,8 +767,8 @@ static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, b
 #define REPEAT_MOST_COPIES 4 /* to make up for the one that starts in the buffer */
 
 typedef struct repeated_vector {
-  const void* data RWS_POINTS_INSIDE; /* borrowed from the first until a callback */
-  size_t size;
+  size_t size RWS_AT_MOST(RWS_PAYLOAD_MIN);
+  const void* data RWS_POINTS_INSIDE RWS_HAS(size); /* borrowed from the first until a callback */
   size_t alone;     /* what the first took in blocks of its own, or zero if copies keep to those */
   size_t shared;    /* what one takes in the buffer that no other joins, or zero if not known to */
   unsigned wasted;  /* how many in a row started there that too few joined */
@@ -777,7 +782,7 @@ typedef struct repeated_vector {
 typedef struct rws_repeats {
   uint64_t hashes[REPEAT_SLOTS]; /* apart from the rest, as every search reads them */
   repeated_vector vectors[REPEAT_SLOTS];
-  unsigned next;
+  unsigned next RWS_AT_MOST(REPEAT_SLOTS - 1);
   unsigned pending;  /* the newest slots, whose data is still borrowed */
   uint64_t own_cuts; /* those of the writer's cuts made for copies that can share */
   uint8_t snapshots[REPEAT_SLOTS][RWS_PAYLOAD_MIN];
@@ -813,6 +818,7 @@ static bool can_repeat(const rws_writer* w, const atomic_vector* v, bool column)
 /* The vector with the same bytes, or a new one, which none was seen of. As in
    a sampled search of the payloads, one candidate at most is compared in
    full. */
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8 && size <= RWS_PAYLOAD_MIN)
 RWS_LENDS_TO(w) static repeated_vector* find_repeated(rws_writer* w, const void* data, size_t size)
 {
   if (w->repeats == NULL) {
@@ -838,7 +844,7 @@ RWS_LENDS_TO(w) static repeated_vector* find_repeated(rws_writer* w, const void*
   if (repeats->pending < REPEAT_SLOTS)
     repeats->pending++;
   repeats->hashes[slot] = hash;
-  repeats->vectors[slot] = (repeated_vector) { .data = data, .size = size };
+  repeats->vectors[slot] = (repeated_vector) { .size = size, .data = data };
   return &repeats->vectors[slot];
 }
 
@@ -970,8 +976,8 @@ RWS_LENDS_TO(w) static void note_fit_source(rws_writer* w, SEXP x, const void* d
     rws_fit_source* kept = realloc(w->fit_kept, capacity * sizeof(rws_fit_source));
     if (kept == NULL)
       rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(rws_fit_source)));
-    w->fit_kept = kept;
     w->fit_kept_capacity = capacity;
+    w->fit_kept = kept;
   }
   w->fit_kept[*at] = (rws_fit_source) { x, 0 };
 }
@@ -983,6 +989,7 @@ RWS_LENDS_TO(w) static void note_fit_source(rws_writer* w, SEXP x, const void* d
  */
 /* Whether the data went out as a literal, whose storage later blocks can
    borrow, and not as a reference to an earlier payload. */
+RWS_REQUIRES(width <= element_size) RWS_REQUIRES(element_size <= 16)
 static RWS_NOINLINE bool write_atomic(
   rws_writer* w,
   SEXP x,
@@ -1002,6 +1009,10 @@ static RWS_NOINLINE bool write_atomic(
   R_xlen_t n = XLENGTH(elements);
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(data) >= size,
+    "R gives a vector its XLENGTH() elements, of the size that each caller names for its type"
+  );
   uint8_t kind = tag & RWS_KIND_MASK;
   /* The matrix layouts and float32 strides share one lookup of the
      dimensions. 'dim' stays NULL while the layouts are off, as it also
@@ -1066,7 +1077,7 @@ static RWS_NOINLINE bool write_atomic(
       if (sources)
         w->histories.extended_keys = true;
       bool selects = sources && w->policy.try_selections;
-      atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false, NULL };
+      atomic_vector vector = { (size_t) n, size, data, width, kind, rows, NULL, false, NULL };
       rws_fit* fit = w->fit;
       if (fit != NULL && fit->writing == x && elements == x && fit_unchanged(w, fit, x)) {
         vector.fit = fit;
@@ -1092,6 +1103,7 @@ static RWS_NOINLINE bool write_atomic(
   return literal;
 }
 
+RWS_TAKES(strings, n) RWS_REQUIRES(n >= 1024)
 static bool periodic_strings(const SEXP* strings, R_xlen_t n);
 
 /* Keep the ordinary dictionary for the next column. Give back a larger
@@ -1121,6 +1133,7 @@ static void trim_dictionary(rws_table* table)
  * pay for its indices, and one of more labels in more rows. So many repeats
  * leave far more than one in 64 within the stretches.
  */
+RWS_TAKES(strings, n)
 static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
 {
   /* A set of an eighth of RWS_CHUNK_ROWS strings is at most half full, and
@@ -1163,6 +1176,7 @@ static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
    follow the order they were written in, and then take far less than their
    widths. 'w->chunk_certain' gets whether the estimate for a grouped region
    is so far ahead that it needs no trial. */
+RWS_TAKES(strings, n) RWS_REQUIRES(n <= RWS_CHUNK_ROWS) RWS_RETURNS_AT_MOST(n)
 static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
 {
   w->chunk_certain = false;
@@ -1398,6 +1412,7 @@ static void trial_string(text_trial* trial, SEXP string, uint32_t reference)
 
 /* What a dictionary of 'count' labels has for each row of a region: the
    index of its label, or 'count' for a string that follows the indices. */
+RWS_TAKES(strings, n) RWS_TAKES(indices, n)
 static void chunk_indices(const rws_table* table, const SEXP* strings, size_t n, size_t count, uint32_t* indices)
 {
   for (size_t i = 0; i < n; i++) {
@@ -1452,6 +1467,8 @@ static inline uint8_t* keep_reference(
  * of 'indices', the ids of the region's strings, and the strings of an
  * earlier region are in the stream by now.
  */
+RWS_TAKES(before, RWS_CHUNK_ROWS) RWS_TAKES(indices, n)
+RWS_TAKES(references, RWS_CHUNK_ROWS) RWS_TAKES_BELOW(indices, RWS_CHUNK_ROWS)
 static void keep_references(
   rws_writer* w,
   const SEXP* before,
@@ -1502,6 +1519,8 @@ static void keep_references(
  * compressed, and gets what the region takes with the dictionary beyond
  * writing each of its strings once.
  */
+RWS_TAKES(strings, n) RWS_TAKES(before, RWS_CHUNK_ROWS)
+RWS_REQUIRES(count <= n && n <= RWS_CHUNK_ROWS)
 static bool chunk_saves(
   rws_writer* w,
   const SEXP* strings,
@@ -1514,11 +1533,13 @@ static bool chunk_saves(
   trial_rows tried = before != NULL ? (trial_rows) { 0, n } : tried_rows(n);
   size_t start = tried.start;
   size_t end = tried.end;
+  RWS_BOUND(start <= end && end <= n);
   size_t rows = end - start;
   size_t held = (end + rows) * sizeof(uint32_t);
   bool matched = w->policy.try_prefix || before != NULL;
   uint8_t* room = rws_writer_scratch(w, held + (matched ? RWS_TEXT_HISTORY_SIZE : 0));
   uint32_t* indices = (uint32_t*) room;
+  RWS_EACH_BELOW(indices, RWS_CHUNK_ROWS);
   uint32_t* written = indices + end;
 
   const rws_table* table = &w->regions;
@@ -1584,7 +1605,7 @@ static bool chunk_saves(
 
   /* Where the writer matches no block of text to the text before it, the
      first trial does not either. */
-  rws_prefix window = { room + held, 0, 0 };
+  rws_prefix window = { matched ? room + held : NULL, 0, 0 };
   if (matched)
     keep_references(w, before, references, indices, start, known, &window);
   text_trial plain = { w, w->workspace.work, 0, known, matched ? &window : NULL };
@@ -1679,6 +1700,7 @@ static inline uint64_t hash_pair(uint32_t first, uint32_t second)
  * that repeats the other. Which ones do goes by the ids of the strings, as
  * their addresses would make the bytes depend on the session.
  */
+RWS_TAKES(strings, n) RWS_TAKES(before, RWS_CHUNK_ROWS) RWS_REQUIRES(n >= 1)
 static bool repeats_rows(rws_writer* w, const SEXP* before, const SEXP* strings, size_t n)
 {
   enum { SLOT_BITS = 16 };
@@ -1720,6 +1742,7 @@ static bool repeats_rows(rws_writer* w, const SEXP* before, const SEXP* strings,
  * alone, which is the one this can misjudge, and wrong for every region
  * after it: see tools/large-dictionaries.md.
  */
+RWS_TAKES(strings, n)
 static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool saves)
 {
   if (!w->policy.try_chunks || n < RWS_CHUNK_MIN_ROWS || periodic_strings(strings, n))
@@ -1736,9 +1759,10 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   bool settled = false;
   bool ordinary = false;
 
-  for (R_xlen_t start = 0; start < n; ) {
+  for (size_t start = 0; start < (size_t) n; ) {
     const SEXP* from = strings + start;
-    size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
+    size_t left = (size_t) n - start;
+    size_t rows = left > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : left;
     size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
     if (count != 0 && start == 0) {
       if (!saves && !w->chunk_certain && !chunk_saves(w, from, rows, labels, count, NULL, NULL))
@@ -1793,7 +1817,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
           write_string(w, from[i]);
       }
     }
-    start += (R_xlen_t) rows;
+    start += rows;
   }
   UNPROTECT(2);
   return true;
@@ -1826,6 +1850,7 @@ static bool periodic_strings(const SEXP* strings, R_xlen_t n)
  * The block buffers are idle. Predict new ids in first-use order without
  * inserting anything into the writer's global table.
  */
+RWS_TAKES(strings, n) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP labels)
 {
   rws_block_workspace* space = &w->workspace;
@@ -1833,6 +1858,7 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
   unsigned bits = 0;
   while (((size_t) 1 << bits) < count)
     bits++;
+  RWS_TRUSTED_BOUND(bits <= 64, "the loop goes on only after a shift by 'bits', which is by less than 64");
   size_t cost = 32 + rws_packed_size((size_t) n, bits);
 
   uint32_t next = w->n_strings;
@@ -1864,6 +1890,7 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
   return size == 0 || size > cost;
 }
 
+RWS_TAKES(strings, n)
 static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
 
 /* 'window' gets what the writer would match its next block against: the
@@ -1893,6 +1920,7 @@ static void start_window(rws_writer* w, rws_prefix* window)
  *
  * '*known' gets how many strings the stream has with the labels.
  */
+RWS_TAKES(strings, n) RWS_TAKES(labels, count)
 static size_t reference_cost(
   rws_writer* w,
   const SEXP* strings,
@@ -1905,7 +1933,7 @@ static size_t reference_cost(
   bool prefix = w->policy.try_prefix;
   uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + (prefix ? RWS_TEXT_HISTORY_SIZE : 0));
   uint32_t* references = (uint32_t*) room;
-  rws_prefix window = { room + count * sizeof(uint32_t), 0, 0 };
+  rws_prefix window = { prefix ? room + count * sizeof(uint32_t) : NULL, 0, 0 };
   uint32_t next = w->n_strings;
   for (size_t j = 0; j < count; j++) {
     SEXP label = labels[j];
@@ -1943,6 +1971,7 @@ static size_t reference_cost(
    so write no chunks, or if the indices alone would take 'most'. 'known' is
    how many strings the stream has with those of the column, and 'room' a
    vector of RWS_CHUNK_LABELS strings for the region's labels. */
+RWS_TAKES(strings, n)
 static size_t chunks_cost(
   rws_writer* w,
   const SEXP* strings,
@@ -1978,6 +2007,7 @@ static size_t chunks_cost(
  * beyond them. '*chunks_save' gets whether chunks won, so that
  * write_chunks() need not try that region again. See tools/contexts.md.
  */
+RWS_TAKES(strings, n) RWS_TAKES(labels, count) RWS_TAKES(chunks_save, 1)
 static bool coded_labels(
   rws_writer* w,
   const SEXP* strings,
@@ -2012,6 +2042,7 @@ static bool coded_labels(
  * '*chunks_save' is for write_chunks(), which comes next: see
  * coded_labels().
  */
+RWS_TAKES(strings, n) RWS_TAKES(chunks_save, 1) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static bool write_dictionary(
   rws_writer* w,
   const SEXP* strings,
@@ -2185,6 +2216,7 @@ static bool write_dictionary(
  * the actual id. There are RWS_VARINT_MAX bytes at 'out'. Only the
  * bytes up to the pointer returned here are kept.
  */
+RWS_TAKES(out, RWS_VARINT_MAX)
 static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t count)
 {
   if (count <= 64) {
@@ -2213,6 +2245,7 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
 
 /* Sample pairs across the vector. Small nonzero steps distinguish an
    ordered subset from shuffled ids and runs of the same string. */
+RWS_TAKES(strings, n)
 static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
 {
   if (!w->policy.try_string_deltas || n < 1024 || w->n_strings < 1024)
@@ -2233,6 +2266,7 @@ static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
   return hits >= 24;
 }
 
+RWS_TAKES(strings, n)
 static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag)
 {
   bool deltas = ordered_references(w, strings, n);
@@ -2364,6 +2398,7 @@ static void write_integers(rws_writer* w, SEXP x, bool pin)
 /* Try only columns of mostly new timestamps. The ordinary dictionaries
    have already had first choice of the repetitive ones. Limit the trial
    to four MiB of seconds. The writer may borrow them for later columns. */
+RWS_TAKES(strings, n)
 static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin)
 {
   if (!w->policy.try_timestamps || n < 1024 || n > RWS_TIMESTAMP_MAX ||
@@ -2460,12 +2495,14 @@ static void extend_range(int range[2], int value)
 }
 
 /* The width of the range packed, with a code for a missing value. */
+RWS_TAKES(range, 2)
 static unsigned range_bits(const int range[2], bool missing)
 {
   unsigned codes = (unsigned) (range[1] - range[0]) + 1 + missing;
   unsigned bits = 0;
   while ((1u << bits) < codes)
     bits++;
+  RWS_TRUSTED_BOUND(bits <= 32, "the loop goes on only after a shift by 'bits', which is by less than 32");
   return bits;
 }
 
@@ -2478,6 +2515,7 @@ static unsigned range_bits(const int range[2], bool missing)
  * more than it takes. Leave it the columns with fewer: their dates repeat,
  * and trials of them found next to nothing.
  */
+RWS_TAKES(strings, n)
 static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin)
 {
   size_t few = (size_t) n / 2 < RWS_DICTIONARY_MAX ? (size_t) n / 2 : RWS_DICTIONARY_MAX;
@@ -2605,16 +2643,16 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
  * from, in order of first use, and 'ids' its position there for each row.
  */
 typedef struct digits_column {
-  const SEXP* strings RWS_PLAIN;
-  R_xlen_t n;
+  R_xlen_t n RWS_FIXED RWS_AT_MOST(RWS_DIGITS_ROWS);
+  const SEXP* strings RWS_PLAIN RWS_HAS(n);
   rws_digits shape;
   bool repeat;
   bool real;         /* the numbers are doubles, not integers */
-  void* numbers;     /* of an R vector */
+  void* numbers RWS_HAS(n * (4 + 4 * real)); /* of an R vector */
   unsigned longest;  /* number of digits */
-  uint32_t* ids;     /* both NULL unless strings repeat */
-  uint32_t* first;
-  uint32_t distinct;
+  uint32_t* ids RWS_HAS(n); /* both NULL unless strings repeat */
+  uint32_t* first RWS_HAS(n);
+  uint32_t distinct RWS_AT_MOST(n);
 } digits_column;
 
 /* Whether a sample has enough different strings that are not in the
@@ -2659,6 +2697,7 @@ static SEXP allocate_numbers(const digits_column* c)
   return Rf_allocVector(c->real ? REALSXP : INTSXP, c->n);
 }
 
+RWS_REQUIRES(i < c->n)
 static void put_number(const digits_column* c, R_xlen_t i, uint64_t value, bool missing)
 {
   if (!c->real) {
@@ -2750,6 +2789,7 @@ static uint32_t trial_reference(const text_trial* trial, SEXP string)
 /* About what 'n' strings take written out, from four blocks of them spread
    evenly, or from all of them if they fill no more: '*exact'. They are
    the column's, or those that 'rows' has if it is not NULL. */
+RWS_TAKES(rows, n) RWS_REQUIRES(n <= c->n) RWS_TAKES(exact, 1)
 static size_t text_cost(rws_writer* w, const digits_column* c, const uint32_t* rows, size_t n, bool* exact)
 {
   text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };
@@ -2801,13 +2841,14 @@ static repeat_costs repeats(rws_writer* w, const digits_column* c)
   size_t n = (size_t) c->n;
   size_t take = n < RWS_INDEX_PIECE ? n : RWS_INDEX_PIECE;
   size_t start = n - take < n / 4 * 3 ? n - take : n / 4 * 3;
-  size_t before = w->policy.try_prefix ? start : 0;
+  bool prefix = w->policy.try_prefix;
+  size_t before = prefix ? start : 0;
   if (before > RWS_PREFIX_SIZE / 4)
     before = RWS_PREFIX_SIZE / 4;
 
   size_t room = c->distinct * sizeof(uint32_t);
-  uint32_t* references = rws_writer_scratch(w, room + (w->policy.try_prefix ? RWS_TEXT_HISTORY_SIZE : 0));
-  rws_prefix window = { (uint8_t*) references + room, 0, 0 };
+  uint32_t* references = rws_writer_scratch(w, room + (prefix ? RWS_TEXT_HISTORY_SIZE : 0));
+  rws_prefix window = { prefix ? (uint8_t*) references + room : NULL, 0, 0 };
   text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   for (uint32_t j = 0; j < c->distinct; j++) {
     references[j] = trial_reference(&trial, c->strings[c->first[j]]);
@@ -2875,17 +2916,21 @@ static void track_digits(rws_writer* w, const digits_column* c)
  * the dictionaries: the numbers have layouts of their own for values that
  * repeat, and are compared with what a dictionary would take.
  */
+RWS_TAKES(strings, n)
 static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin, bool column)
 {
-  digits_column c = { .strings = strings, .n = n };
-  if (!w->policy.try_digits || n < 1024 || n > RWS_DIGITS_ROWS || (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA ||
-      !rws_digits_shape(strings, n, &c.shape, &c.real) || !sample_digits(w, &c))
+  if (!w->policy.try_digits || n < 1024 || n > RWS_DIGITS_ROWS || (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA)
+    return false;
+
+  digits_column c = { .n = n, .strings = strings };
+  if (!rws_digits_shape(strings, n, &c.shape, &c.real) || !sample_digits(w, &c))
     return false;
 
   if (c.repeat) {
     /* which of the layouts below only QR takes, for a matrix */
-    c.ids = rws_writer_plan(w, 2 * (size_t) n * sizeof(uint32_t));
-    c.first = c.ids + n;
+    uint32_t* ids = rws_writer_plan(w, 2 * (size_t) n * sizeof(uint32_t));
+    c.ids = ids;
+    c.first = ids + n;
   }
 
   /* Allocate before reading the strings: a collection runs finalizers,
@@ -2911,7 +2956,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
 
   uint8_t kind = c.real ? RWS_REAL : RWS_INT;
   unsigned width = c.real ? sizeof(double) : sizeof(int);
-  atomic_vector v = { c.numbers, (size_t) n, (size_t) n * width, width, kind, 0, NULL, false, NULL };
+  atomic_vector v = { (size_t) n, (size_t) n * width, c.numbers, width, kind, 0, NULL, false, NULL };
   uint64_t hash = 0;
   bool track = rws_tracks_payload(&w->histories.payloads, v.size);
   bool hit = track && find_payload(&w->histories.payloads, kind, v.data, v.size, &hash) >= 0;
@@ -2977,13 +3022,15 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
 
 /* About what a column of strings that the stream has already takes, from
    the rows three quarters of the way down and those before them. */
+RWS_TAKES(strings, n)
 static size_t known_strings_cost(rws_writer* w, const SEXP* strings, R_xlen_t n)
 {
   R_xlen_t rows = n < 2 * (R_xlen_t) RWS_INDEX_PIECE ? n : 2 * (R_xlen_t) RWS_INDEX_PIECE;
   R_xlen_t start = n - rows < n / 4 * 3 - rows / 2 ? n - rows : n / 4 * 3 - rows / 2;
-  digits_column c = { .strings = strings + (start > 0 ? start : 0), .n = rows };
-  c.ids = rws_writer_plan(w, 2 * (size_t) rows * sizeof(uint32_t));
-  c.first = c.ids + rows;
+  digits_column c = { .n = rows, .strings = strings + (start > 0 ? start : 0) };
+  uint32_t* ids = rws_writer_plan(w, 2 * (size_t) rows * sizeof(uint32_t));
+  c.ids = ids;
+  c.first = ids + rows;
 
   rws_table* table = &w->dictionary;
   rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
@@ -3017,6 +3064,7 @@ static size_t known_strings_cost(rws_writer* w, const SEXP* strings, R_xlen_t n)
  * less than its strings take in any other way. Otherwise it has to pay for
  * the map itself.
  */
+RWS_TAKES(strings, n)
 static bool write_string_rows(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, uintptr_t name)
 {
   if (!name || !w->policy.try_string_rows)
@@ -3245,6 +3293,7 @@ static SEXP complex_attribute(SEXP name, SEXP value, void* data)
   return TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
 }
 
+RWS_TAKES(items, n) RWS_ENSURES_IF_TRUE(n <= RWS_ORDER_MAX_COLUMNS)
 static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
 {
   /* A row map can pin sources until their columns have been written.
@@ -3501,8 +3550,8 @@ static double* fit_scalars(rws_writer* w, size_t count)
     double* scalars = realloc(w->fit_scalars, needed * sizeof(double));
     if (scalars == NULL)
       rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (needed * sizeof(double)));
-    w->fit_scalars = scalars;
     w->fit_scalars_capacity = needed;
+    w->fit_scalars = scalars;
   }
   return w->fit_scalars + w->n_fit_scalars;
 }
@@ -3516,6 +3565,7 @@ static double* fit_scalars(rws_writer* w, size_t count)
  * it is. The elements are found by name, and nothing is asked of the class.
  * Out of line, to keep it out of the way of every other list.
  */
+RWS_TAKES(items, n)
 static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, SEXP names, const SEXP* items, R_xlen_t n, rws_fit* fit,
                                   rws_column_order* order)
 {
@@ -3804,9 +3854,10 @@ static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
 }
 
 /* What the 'n' doubles of a vector of a fit take if nothing computes them. */
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
 {
-  atomic_vector v = { data, n, n * sizeof(double), sizeof(double), RWS_REAL, 0, NULL, false, NULL };
+  atomic_vector v = { n, n * sizeof(double), data, sizeof(double), RWS_REAL, 0, NULL, false, NULL };
   literal_plan plan;
   size_t size;
   rws_prediction saved = rws_suspend_prediction(w);
@@ -3825,6 +3876,7 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
  * push anything out of the histories, which a reader has to match. So these
  * are put aside for some that hold the predictors only.
  */
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static size_t size_after(rws_writer* w, const double* eta, const double* weights, size_t n)
 {
   w->aside = w->histories;
@@ -3888,6 +3940,7 @@ static bool can_spare(rws_writer* w, const double* const vectors[2], unsigned ki
 }
 
 /* What one of them takes if no replay gives it. */
+RWS_TAKES(vectors, 2) RWS_REQUIRES(kind < 2 && rows <= R_XLEN_T_MAX)
 static size_t spared_size(rws_writer* w, const double* const vectors[2], unsigned kind, size_t rows)
 {
   size_t size = uncomputed_size(w, vectors[kind], rows);
@@ -3907,6 +3960,7 @@ static size_t spared_size(rws_writer* w, const double* const vectors[2], unsigne
  * kept before it: with another BLAS than R's own the product is not the
  * linear predictors, and spares nothing.
  */
+RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes)
 {
   rws_glm* fit = w->glm;
@@ -3945,6 +3999,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
 
 /* The most that replay_spares() can find to be spared, whatever the replay
    turns out to give. */
+RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 static size_t most_spared(rws_writer* w, const double* qr, size_t rows)
 {
   const double* vectors[2];
@@ -4053,6 +4108,7 @@ static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
  * fit_source() takes a vector, whether it is computed or computed from.
  * Out of line, to keep it out of the way of every other list.
  */
+RWS_TAKES(items, n)
 static RWS_NOINLINE bool plan_glm(
   rws_writer* w,
   SEXP x,
@@ -4071,9 +4127,11 @@ static RWS_NOINLINE bool plan_glm(
   static const char* const element_names[ELEMENTS] = {
     "qr", "coefficients", "linear.predictors", "weights", "fitted.values", "residuals", "y", "offset"
   };
-  R_xlen_t at[ELEMENTS];
+  R_xlen_t positions[ELEMENTS]; /* n if the list has no such element */
+  R_xlen_t* at = positions;
+  RWS_EACH_BELOW(at, n + 1);
   for (int element = 0; element < ELEMENTS; element++)
-    at[element] = -1;
+    at[element] = n;
   for (R_xlen_t i = 0; i < n; i++) {
     const char* name = CHAR(STRING_ELT(names, i));
     for (int element = 0; element < ELEMENTS; element++) {
@@ -4081,7 +4139,7 @@ static RWS_NOINLINE bool plan_glm(
         at[element] = i;
     }
   }
-  if (at[ETA] < 0)
+  if (at[ETA] == n)
     return false;
 
   /* asked of the few lists that have the name */
@@ -4099,17 +4157,17 @@ static RWS_NOINLINE bool plan_glm(
   for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++)
     fit->at[kind] = UINT_MAX;
 
-  if (at[QR] >= 0)
+  if (at[QR] < n)
     glm_qr(w, items[at[QR]], at[QR], fit);
-  fit->offset = at[OFFSET] >= 0 && items[at[OFFSET]] != R_NilValue;
+  fit->offset = at[OFFSET] < n && items[at[OFFSET]] != R_NilValue;
   if (fit->qr != NULL) {
-    SEXP coefficients = at[COEFFICIENTS] >= 0 ? items[at[COEFFICIENTS]] : NULL;
+    SEXP coefficients = at[COEFFICIENTS] < n ? items[at[COEFFICIENTS]] : NULL;
     fit->coefficients.data = fit_source(w, coefficients, REALSXP, fit->columns);
     if (fit->coefficients.data != NULL) {
       fit->coefficients.element = coefficients;
       fit->coefficients.place = (rws_fit_place) { 1, { (uint32_t) at[COEFFICIENTS] } };
     }
-    SEXP weights = at[WEIGHTS] >= 0 ? items[at[WEIGHTS]] : NULL;
+    SEXP weights = at[WEIGHTS] < n ? items[at[WEIGHTS]] : NULL;
     fit->weights.data = fit_source(w, weights, REALSXP, rows);
     if (fit->weights.data != NULL && !fit_written(w, weights)) {
       fit->weights.element = weights;
@@ -4126,15 +4184,15 @@ static RWS_NOINLINE bool plan_glm(
   /* With an identity link R can have one vector be the linear predictors
      and the fitted values: the second of the two to go out is then a
      reference to the first. */
-  SEXP response = at[RESPONSE] >= 0 ? items[at[RESPONSE]] : NULL;
+  SEXP response = at[RESPONSE] < n ? items[at[RESPONSE]] : NULL;
   SEXP response_data = fit_source(w, response, REALSXP, rows);
   if (response_data == NULL)
     response_data = fit_source(w, response, INTSXP, rows);
-  SEXP fitted = at[FITTED] >= 0 ? items[at[FITTED]] : NULL;
+  SEXP fitted = at[FITTED] < n ? items[at[FITTED]] : NULL;
   SEXP fitted_data = fit_source(w, fitted, REALSXP, rows);
   if (w->handed_over || fitted_data == NULL || !glm_goes_out(w, items, at[FITTED], fitted_data))
     fitted = NULL;
-  SEXP residuals = at[RESIDUALS] >= 0 ? items[at[RESIDUALS]] : NULL;
+  SEXP residuals = at[RESIDUALS] < n ? items[at[RESIDUALS]] : NULL;
   SEXP residuals_data = fit_source(w, residuals, REALSXP, rows);
   if (w->handed_over || response_data == NULL || residuals_data == NULL ||
       !glm_goes_out(w, items, at[RESIDUALS], residuals_data))
@@ -4271,6 +4329,7 @@ static bool strings_stay_apart(SEXP x, const uint8_t* codes)
 /* Whether the 'levels' different values of a factor, whose codes are
    'codes', are the integers from 1 on, as they are in a model frame, which
    has no unused levels. Then 'integers' has the one of each code. */
+RWS_TAKES(integers, RWS_POLY_LEVELS)
 static bool all_levels(SEXP x, const uint8_t* codes, size_t levels, uint8_t* integers)
 {
   if (TYPEOF(x) != INTSXP || levels < 2 || levels > RWS_POLY_LEVELS)
@@ -4300,8 +4359,8 @@ static void code_factor(rws_writer* w, rws_model* model, R_xlen_t at, SEXP x)
     uint8_t* codes = realloc(w->model_codes, needed);
     if (codes == NULL)
       rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) needed);
-    w->model_codes = codes;
     w->model_codes_capacity = needed;
+    w->model_codes = codes;
   }
 
   uint8_t* codes = w->model_codes + used;
@@ -4353,6 +4412,7 @@ static bool follows_matrix(
  * The elements are found by name, and nothing is asked of the class. Out
  * of line, to keep it out of the way of every other list.
  */
+RWS_TAKES(items, n) RWS_TAKES(places, n)
 static RWS_NOINLINE bool plan_model(
   rws_writer* w,
   SEXP x,
@@ -4441,7 +4501,7 @@ static RWS_NOINLINE bool plan_model(
     if (i < from || i > to)
       places[i] = (uint8_t) rws_column_at(*order, i);
   }
-  *order = (rws_column_order) { .places = places };
+  *order = (rws_column_order) { .places = places RWS_GHOST(, .length = n) };
   return true;
 }
 
@@ -4468,6 +4528,7 @@ typedef struct list_plans {
  * returned is protected, and the writer refers to it, until end_plans().
  * Out of line, to keep it out of the way of every other list.
  */
+RWS_TAKES(items, n) RWS_REQUIRES(n <= RWS_ORDER_MAX_COLUMNS)
 static RWS_NOINLINE list_plans* plan_list(
   rws_writer* w,
   SEXP x,
@@ -4531,6 +4592,7 @@ static RWS_NOINLINE list_plans* plan_list(
 }
 
 /* The list that 'plans' are for is about to write its element 'i'. */
+RWS_TAKES(items, i + 1)
 static RWS_NOINLINE void plan_element(list_plans* plans, const SEXP* items, R_xlen_t i)
 {
   /* By its place as well: the same vector in an earlier one goes out
@@ -4623,6 +4685,7 @@ static bool row_numbers(SEXP x)
  * every row number is in the list once. dplyr gives all the empty groups
  * of a table one vector, so this most often ends at the second.
  */
+RWS_TAKES(items, n)
 static bool distinct_empty(rws_writer* w, const SEXP* items, R_xlen_t n, size_t empty)
 {
   if (empty < 2)
@@ -4658,6 +4721,7 @@ static bool distinct_empty(rws_writer* w, const SEXP* items, R_xlen_t n, size_t 
 /* Whether the elements of a list can be row numbers, by all but the
    numbers, and are 'allowance' rows at most. 'ids' is whether each takes
    an id whatever its references. */
+RWS_TAKES(items, n)
 static bool partition_shape(
   rws_writer* w,
   const SEXP* items,
@@ -4726,6 +4790,7 @@ static bool partition_shape(
 
 /* The group of each row, from one, if the elements are the rows of their
    groups; NULL if they are not. The result is protected. */
+RWS_TAKES(items, n)
 static SEXP partition_groups(rws_writer* w, const SEXP* items, R_xlen_t n, size_t rows)
 {
   SEXP groups = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) rows));
@@ -4829,6 +4894,7 @@ static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
  * remains. Out of line, to keep the block off the stack frame of
  * write_list(): see list_plans.
  */
+RWS_TAKES(items, n)
 static RWS_NOINLINE bool partition_saves(
   rws_writer* w,
   const SEXP* items,
@@ -4908,6 +4974,10 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
     return false;
 
   const SEXP* items = DATAPTR_RO(elements);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(items) >= (size_t) n * sizeof(SEXP),
+    "R gives a list a pointer for each of its XLENGTH() elements"
+  );
   partition shape;
   bool ids = elements != x && elements_repeated(w, elements);
   if (!partition_shape(w, items, n, ids, allowance, &shape))
@@ -4980,6 +5050,10 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
   /* through a pointer, so that looking ahead is not a second call into R
      for each element */
   const SEXP* items = DATAPTR_RO(elements);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(items) >= (size_t) n * sizeof(SEXP),
+    "R gives a list a pointer for each of its XLENGTH() elements"
+  );
   /* A leading list column can contain another data frame. Give the
      single map to the enclosing selection until its last column, so a
      nested plan cannot replace either its pending or emitted index. */
@@ -5740,6 +5814,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
   ranked_name* ranks = (ranked_name*) RAW(space);
   /* the lists that could hold a product and have yet to be moved */
   R_xlen_t* holders = (R_xlen_t*) (ranks + n);
+  RWS_EACH_BELOW(holders, n);
   R_xlen_t n_holders = 0;
   bool any = false;
   for (R_xlen_t i = 0; i < n; i++) {
@@ -6267,6 +6342,7 @@ typedef struct native_output {
   SEXP handle;
 } native_output;
 
+RWS_TAKES(data, n)
 static void native_append(native_output* out, const void* data, size_t n)
 {
   size_t capacity = (size_t) XLENGTH(out->bytes);
@@ -6293,6 +6369,7 @@ static void native_put_char(R_outpstream_t stream, int c)
 static bool begins_vector(const native_output* out);
 static int hide_attributes(native_output* out, int flags);
 
+RWS_TAKES(data, n)
 static void native_put_bytes(R_outpstream_t stream, void* data, int n)
 {
   native_output* out = stream->data;
@@ -7074,17 +7151,19 @@ static void write_native(rws_writer* w, SEXP x)
 
 typedef struct header_capture {
   unsigned char bytes[18 + RWS_ENCODING_MAX];
-  size_t size;
+  size_t size RWS_AT_MOST(18 + RWS_ENCODING_MAX);
 } header_capture;
 
+RWS_TAKES(data, n)
 static void capture_bytes(R_outpstream_t stream, void* data, int n)
 {
   header_capture* capture = stream->data;
 
-  size_t room = sizeof(capture->bytes) - capture->size;
+  size_t size = capture->size;
+  size_t room = sizeof(capture->bytes) - size;
   size_t take = (size_t) n < room ? (size_t) n : room;
-  memcpy(capture->bytes + capture->size, data, take);
-  capture->size += take;
+  memcpy(capture->bytes + size, data, take);
+  capture->size = size + take;
 }
 
 static void capture_char(R_outpstream_t stream, int c)
@@ -7099,6 +7178,7 @@ static void capture_char(R_outpstream_t stream, int c)
  * read from its header, which is two bytes for the format and then four
  * integers: three versions and the length of the name.
  */
+RWS_TAKES(name, size) RWS_REQUIRES(size > 0)
 static void look_up_native_encoding(char* name, size_t size)
 {
   header_capture capture = { { 0 }, 0 };
@@ -7876,6 +7956,7 @@ void rws_write_header(rws_writer* w, uint8_t content)
   char encoding[RWS_ENCODING_MAX + 1];
   rws_native_encoding(encoding, sizeof(encoding));
   size_t encoding_size = strlen(encoding);
+  RWS_TRUSTED_BOUND(encoding_size <= RWS_ENCODING_MAX, "rws_native_encoding() ends the name within the buffer");
 
   w->content = content;
   if (compress)

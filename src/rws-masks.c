@@ -8,18 +8,11 @@
  * the dense layout lost. Hits, object and payload references, and special
  * matrix layouts all leave the slots alone.
  */
-struct rws_mask {
-  size_t rows;
-  size_t dense;
-  size_t runs;
-  uint64_t* bits RWS_OWNED; /* the first of 64 rows is the lowest bit of a word */
-};
-
 struct rws_masks {
   rws_mask slots[RWS_MASK_SLOTS];
-  unsigned next;
+  unsigned next RWS_AT_MOST(RWS_MASK_SLOTS - 1);
   rws_mask found; /* what find_mask() did not have: its bits are in 'scratch' */
-  uint8_t* block RWS_OWNED;
+  uint8_t* block RWS_OWNED RWS_HAS(RWS_BLOCK_SIZE);
   uint64_t scratch[RWS_MASK_MAX_ROWS / 64];
 };
 
@@ -32,6 +25,10 @@ void rws_free_masks(rws_masks* masks)
     free(masks);
   }
 }
+
+RWS_CONSTANT(RWS_LGL)
+RWS_CONSTANT(RWS_INT)
+RWS_CONSTANT(RWS_REAL)
 
 static bool eligible(uint8_t kind)
 {
@@ -62,6 +59,7 @@ static inline bool missing(const uint8_t* p, unsigned width)
 /* Which of up to 64 elements are missing. Few columns have any. Compilers
    make vector code of both loops, and neither branches on an element, as
    scattered gaps would have every other branch predicted wrong. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(n <= 64) RWS_REQUIRES(width == 4 || width == 8)
 static inline uint64_t missing_word(const uint8_t* data, size_t n, unsigned width)
 {
   unsigned any = 0;
@@ -86,6 +84,7 @@ static inline uint64_t missing_word(const uint8_t* data, size_t n, unsigned widt
 
 /* Each width has a loop of its own, as in rws_gather(). A full word has a
    constant length, for the vector code. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(i < n) RWS_REQUIRES(width == 4 || width == 8)
 static inline uint64_t word_at(const uint8_t* data, size_t i, size_t n, unsigned width)
 {
   if (n - i < 64)
@@ -103,6 +102,10 @@ static unsigned count_bits(uint64_t x)
 
 /* The slot of the mask of 'data', or -1. A mask without one is left in
    'found' for keep_mask(). */
+RWS_TAKES(
+  data,
+  n * (4 * (kind == RWS_VALUE(RWS_LGL) || kind == RWS_VALUE(RWS_INT)) + 8 * (kind == RWS_VALUE(RWS_REAL)))
+)
 static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t kind)
 {
   if (*cache != NULL)
@@ -139,7 +142,7 @@ static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t k
     runs += count_bits(word & ~(word << 1 | previous));
     previous = word >> 63;
   }
-  if (count == n)
+  if (count >= n)
     return -1;
 
   size_t bytes = (n + 63) / 64 * sizeof(uint64_t);
@@ -165,8 +168,7 @@ static void keep_mask(rws_masks* masks)
     rws_no_memory("rws: cannot allocate missingness mask");
 
   memcpy(bits, masks->scratch, bytes);
-  *m = masks->found;
-  m->bits = bits;
+  *m = (rws_mask) { masks->found.rows, masks->found.dense, masks->found.runs, bits };
   masks->found.rows = 0;
   masks->next = (masks->next + 1) % RWS_MASK_SLOTS;
 }
@@ -304,7 +306,9 @@ void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kin
   keep_mask(r->histories.masks);
 }
 
-size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
+RWS_ENSURES(kind >= RWS_VALUE(RWS_LGL) && kind <= RWS_VALUE(RWS_REAL))
+RWS_ENSURES(result->rows > 0)
+const rws_mask* rws_mask_shape(rws_reader* r, uint8_t kind)
 {
   const rws_masks* masks = r->histories.masks;
   if (!rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS) || masks == NULL || !eligible(kind))
@@ -312,22 +316,29 @@ size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
   unsigned slot = rws_get_u8(r);
   if (slot >= RWS_MASK_SLOTS || masks->slots[slot].rows == 0)
     rws_corrupt("invalid missingness mask slot");
-  *mask = &masks->slots[slot];
-  return (*mask)->rows;
+  return &masks->slots[slot];
 }
 
-/* Expand backwards in place until the untouched dense prefix remains. */
+/* Expand backwards in place until the untouched dense prefix remains.
+   When the last dense value is taken, 'from' wraps to SIZE_MAX. The
+   same comparison then stops the loop, leaving only leading gaps. */
+RWS_TAKES(data, m->rows * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(m->rows > 0)
 static inline void expand_width(uint8_t* data, const rws_mask* m, unsigned width)
 {
   uint64_t na = missing_pattern(width);
-  size_t remaining = m->dense;
-  for (size_t i = m->rows; i > remaining; i--) {
-    uint8_t* p = data + (i - 1) * width;
-    if (omitted(m, i - 1))
+  size_t from = m->dense - 1, to = m->rows - 1;
+  while (from < to) {
+    uint8_t* p = data + to * width;
+    if (omitted(m, to))
       memcpy(p, &na, width);
     else
-      memcpy(p, data + --remaining * width, width);
+      memcpy(p, data + from-- * width, width);
+    to--;
   }
+  if (from == SIZE_MAX)
+    for (size_t i = 0; i <= to; i++)
+      memcpy(data + i * width, &na, width);
 }
 
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width)

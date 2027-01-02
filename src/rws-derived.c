@@ -47,7 +47,10 @@ static void own(rws_histories* histories, source* key)
   rws_release_lender(histories, &key->lender);
 }
 
-/* Put a key in front of the others, once its caller has made room. */
+/* Put a key in front of the others, once its caller has made room. Each
+   history has an array and a count of its own, so check this where it is
+   called. */
+RWS_GHOST(__attribute__((always_inline)))
 RWS_LENDS_TO(histories) static void push(
   rws_histories* histories,
   source* keys,
@@ -64,9 +67,10 @@ RWS_LENDS_TO(histories) static void push(
   rws_derived* h = histories->derived;
   memmove(keys + 1, keys, *kept * sizeof(source));
   keys[0] = (source) {
-    .data = data, .rows = rows, .bytes = bytes, .plain = plain, .charge = charge, .width = width,
+    .rows = rows, .bytes = bytes, .plain = plain, .charge = charge, .width = width,
     .age = h->stored++
   };
+  keys[0].data = data;
   (*kept)++;
   *used += charge;
   if (histories->lenders)
@@ -210,16 +214,21 @@ static void release(rws_histories* histories, source* key)
 }
 
 /* Drop the oldest key of a history that evicts in that order alone. */
+RWS_GHOST(__attribute__((always_inline)))
 static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
 {
+  RWS_TRUSTED_BOUND(*kept > 0, "a history with no key has used nothing, and a new key is within the budget by itself");
   source* oldest = &keys[--*kept];
   *used -= oldest->charge;
   release(histories, oldest);
 }
 
 /* Only a row source is ever pinned. */
+RWS_GHOST(__attribute__((always_inline)))
 static void drop_unpinned(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
 {
+  RWS_TRUSTED_BOUND(*kept > 0, "a history with no key has used nothing, and a new key is within the budget by itself");
+  RWS_GHOST(unsigned before = *kept;)
   unsigned j = *kept - 1;
   while (j > 0 && keys[j].pinned)
     j--;
@@ -227,11 +236,13 @@ static void drop_unpinned(rws_histories* histories, source* keys, unsigned* kept
     j = *kept - 1;
   *used -= keys[j].charge;
   release(histories, &keys[j]);
+  RWS_TRUSTED_BOUND(*kept == before, "release() leaves the count as it was");
   memmove(keys + j, keys + j + 1, (--*kept - j) * sizeof(source));
 }
 
 /* Reserve a slot for every eligible literal on both sides. A writer
    needs the bytes only of named columns. Pinned columns leave last. */
+RWS_TAKES(data, rows * width) RWS_REQUIRES(width == 4 || width == 8)
 static void cache_source(
   rws_histories* histories, const void* data, size_t rows, unsigned width, uintptr_t name, SEXP vector
 )
@@ -270,6 +281,7 @@ void rws_cache_derived(
   while (h->kept == limit || h->used + charge > budget)
     drop_oldest(histories, h->keys, &h->kept, &h->used);
 
+  RWS_TRUSTED_BOUND(h->kept < RWS_EXTENDED_KEYS, "the loop leaves fewer than the limit, and the longer limit is not given up once keys are kept");
   size_t plain = plain_bytes(rows, width);
   size_t bytes = histories->long_keys ? charge : plain;
   push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, plain, charge, width, vector);
@@ -364,6 +376,7 @@ typedef struct plan {
   segment pieces[RWS_DERIVED_SEGMENTS];
 } plan;
 
+RWS_TAKES(data, (i + 1) * width) RWS_REQUIRES(width == 4 || width == 8)
 static double number(const uint8_t* data, unsigned width, size_t i)
 {
   if (width == 4) {
@@ -489,6 +502,7 @@ enum { NO_FILL = 0, FILL_ZERO = 1, FILL_NA = 2, FILL_QUIET = 3 }; /* as stored *
 /* Rows predicted at a time. */
 #define RUN 256
 
+RWS_TAKES(x, n) RWS_REQUIRES(at <= key->bytes / key->width && n <= key->bytes / key->width - at)
 static void load(const source* key, size_t at, size_t n, double* x)
 {
   if (key->width == 8) {
@@ -508,15 +522,23 @@ static uint64_t later_row(const plan* p, uint64_t i)
 
 /* The differences of the logarithms of a key, at most RUN of them. A run
    shares the logarithms that two of its rows take. */
+RWS_TAKES(y, n) RWS_REQUIRES(n <= RUN)
+RWS_REQUIRES(at <= key->bytes / key->width && n <= key->bytes / key->width - at)
 static void difference(const plan* p, const source* key, size_t at, size_t n, double* y)
 {
   double before[RUN];
   size_t lag = p->parameter;
   while (n) {
+    RWS_BOUND(n <= RUN);
+    RWS_BOUND(RWS_ROOM(y) >= n * sizeof(double));
     size_t take = n;
     if (p->rows && take > p->rows - at % p->rows)
       take = p->rows - at % p->rows;
     size_t row = (size_t) later_row(p, at);
+    RWS_TRUSTED_BOUND(
+      row <= key->bytes / key->width && take <= key->bytes / key->width - row,
+      "every caller asks later_row() of the last row of the block, and later_row() only grows"
+    );
 
     load(key, row, take, y);
     rws_logarithms(RWS_LOG_NATURAL, y, y, take);
@@ -530,6 +552,7 @@ static void difference(const plan* p, const source* key, size_t at, size_t n, do
     for (size_t i = 0; i < absent; i++)
       before[i] = NAN;
     if (absent < apart) {
+      RWS_BOUND(row + absent >= lag && apart <= take);
       load(key, row + absent - lag, apart - absent, before + absent);
       rws_logarithms(RWS_LOG_NATURAL, before + absent, before + absent, apart - absent);
     }
@@ -546,6 +569,8 @@ static void difference(const plan* p, const source* key, size_t at, size_t n, do
 /* The predictions for 'n' rows from 'from' on, counted within the block,
    which are not finite where the plan has none. Prediction and restoration
    use the same operation. */
+RWS_TAKES(y, n) RWS_REQUIRES(n <= RUN)
+RWS_REQUIRES(p->start + from <= key->bytes / key->width && n <= key->bytes / key->width - (p->start + from))
 static void predict(const plan* p, const source* key, size_t from, size_t n, double* y)
 {
   size_t at = p->start + from;
@@ -556,29 +581,42 @@ static void predict(const plan* p, const source* key, size_t from, size_t n, dou
   load(key, at, n, y);
 
   if (p->method == AFFINE) {
-    const segment* s = p->pieces;
-    while (from >= s->end)
-      s++;
-    for (size_t i = 0; i < n; i++) {
-      if (from + i == s->end)
-        s++;
-      y[i] = affine(y[i], s);
+    /* Work one segment at a time, clipping it to this part of the block. */
+    size_t i = 0;
+    for (unsigned j = 0; j < RWS_DERIVED_SEGMENTS && i < n; j++) {
+      const segment* s = &p->pieces[j];
+      if (s->end <= from)
+        continue;
+      size_t end = s->end - from;
+      if (end > n)
+        end = n;
+      for (; i < end; i++)
+        y[i] = affine(y[i], s);
     }
   } else if (paired(p->method)) {
     double z[RUN];
+    RWS_TRUSTED_BOUND(
+      at <= p->second->bytes / p->second->width && n <= p->second->bytes / p->second->width - at,
+      "a block that takes two keys is written and read only once covers() holds of the second for its rows"
+    );
     load(p->second, at, n, z);
     for (size_t i = 0; i < n; i++)
       y[i] = combine(y[i], z[i], p->method);
   } else if (p->method == RECYCLED) {
     const rws_recycled* t = p->tables;
-    size_t entry = at / t->step % t->entries;
+    size_t entries = t->entries;
+    size_t entry = at / t->step % entries;
     size_t run = at % t->step;
+    const double* subtract = t->subtract;
+    const double* divide = t->divide;
     for (size_t i = 0; i < n; i++) {
-      y[i] = recycle(y[i], t->subtract ? t->subtract[entry] : 0, t->divide ? t->divide[entry] : 1);
+      RWS_BOUND(entry < entries);
+      y[i] = recycle(y[i], subtract ? subtract[entry] : 0, divide ? divide[entry] : 1);
       if (++run == t->step) {
         run = 0;
-        if (++entry == t->entries)
+        if (++entry == entries)
           entry = 0;
+        RWS_BOUND(entry < entries);
       }
     }
   } else if (p->method == LOGARITHM) {
@@ -625,6 +663,9 @@ static uint64_t prediction_bits(double y, unsigned width, uint64_t fill)
 /* Between targets and corrections, which without a fill is the same
    operation both ways. Both buffers may be unaligned. No floating-point
    operation touches the target bits. */
+RWS_TAKES(input, count * width) RWS_TAKES(output, count * width)
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(p->start <= key->bytes / key->width && count <= key->bytes / key->width - p->start)
 static void apply(
   const plan* p,
   const source* key,
@@ -670,6 +711,8 @@ static void apply(
 
 /* The commonest target where there is no prediction. A block that would
    gain nothing by a fill has none, so that earlier readers take it. */
+RWS_TAKES(data, count * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(p->start <= key->bytes / key->width && count <= key->bytes / key->width - p->start)
 static unsigned choose_fill(const plan* p, const source* key, const uint8_t* data, size_t count, unsigned width)
 {
   const uint64_t na = width == 4 ? NA_INT_BITS : NA_BITS;
@@ -898,6 +941,7 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
 /* The keys with the target's rows that cover the block, newest first
    across both histories. A model's own vectors are newer than the
    response it was fit to, and as keys could hide it from the trials (#456). */
+RWS_TAKES(found, CANDIDATES) RWS_RETURNS_AT_MOST(CANDIDATES)
 static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size_t count, unsigned* found)
 {
   unsigned k = 0, j = 0, m = 0;
@@ -977,13 +1021,18 @@ bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, 
 
 static size_t header_size(const plan* p)
 {
-  return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : p->method == LOG_DIFFERENCE ? 4 : 0);
+  return HEADER + (p->method == AFFINE ? (size_t) SEGMENT_SIZE * p->parameter : p->method == LOG_DIFFERENCE ? 4 : 0);
 }
 
+RWS_RETURNS_ZERO_OR_AT_LEAST(HEADER)
+RWS_TAKES(data, n) RWS_TAKES(dest, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
 static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   const source* key = resolve(w->histories.derived, p->key);
   size_t header = header_size(p);
+  if (header >= n)
+    return 0;
   unsigned fill = w->policy.try_missing_terms ? choose_fill(p, key, data, n / width, width) : NO_FILL;
   apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width, fill, false);
   rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
@@ -1451,6 +1500,8 @@ typedef struct layout {
 /* Every run of consecutive dimensions but all of them, smallest table
    first: a table over the first dimension also passes as a larger one
    over the first two. Each entry has at least four members. */
+RWS_TAKES(found, RWS_RECYCLED_EXTENTS * (RWS_RECYCLED_EXTENTS + 1) / 2)
+RWS_REQUIRES(shape->n_extents <= RWS_RECYCLED_EXTENTS)
 static unsigned layouts(const rws_array* shape, size_t n, layout* found)
 {
   unsigned count = 0;
@@ -1502,6 +1553,7 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
     return R_NilValue;
 
   layout tried[RWS_RECYCLED_EXTENTS * (RWS_RECYCLED_EXTENTS + 1) / 2];
+  RWS_BOUND(shape->n_extents <= RWS_RECYCLED_EXTENTS);
   unsigned shapes = layouts(shape, n, tried);
   if (!shapes)
     return R_NilValue;
@@ -1640,12 +1692,13 @@ size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigne
 typedef struct logarithms {
   size_t at[SAMPLE];
   double y[SAMPLE];
-  unsigned count;
+  unsigned count RWS_AT_MOST(SAMPLE);
 } logarithms;
 
 /* Logarithms are hardly ever whole numbers or short decimals, which nearly
    all the columns of a wide table are. Those are turned away here, before
    any key is looked at. */
+RWS_TAKES(data, n) RWS_REQUIRES(n > 0)
 static bool sample_logarithms(logarithms* s, const double* data, size_t n)
 {
   unsigned decimals = 0;
@@ -1780,11 +1833,13 @@ SEXP rws_read_recycled(rws_reader* r, uint64_t* length)
   double* values = REAL(space);
   rws_get_bytes(r, values, (size_t) (entries * count) * 8);
 
+  RWS_BOUND(!(tables & RWS_RECYCLED_SUBTRACT) || !(tables & RWS_RECYCLED_DIVIDE) || count == 2);
   rws_recycled* t = &r->recycled;
   *t = (rws_recycled) { NULL, NULL, (size_t) step, (size_t) entries, 0, 0 };
   if (tables & RWS_RECYCLED_SUBTRACT) {
     t->subtract = values;
     values += entries;
+    RWS_GHOST(if (tables & RWS_RECYCLED_DIVIDE) { RWS_BOUND(RWS_ROOM(values) >= entries * sizeof(double)); })
   }
   if (tables & RWS_RECYCLED_DIVIDE)
     t->divide = values;
@@ -1797,6 +1852,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 {
   if (bytes <= HEADER)
     rws_corrupt("short derived column header");
+  RWS_BOUND(r->work_room > HEADER);
   plan p;
   p.method = r->work[0] & RWS_DERIVED_METHOD;
   unsigned fill = r->work[0] >> FILL_SHIFT;
@@ -1815,6 +1871,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (p.method == LOG_DIFFERENCE) {
     if (bytes <= HEADER + 4)
       rws_corrupt("short derived column header");
+    RWS_BOUND(r->work_room > HEADER + 4);
     memcpy(&p.rows, r->work + HEADER, 4);
   }
   size_t count = n / width;
@@ -1824,18 +1881,22 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.second = h && pair ? resolve(h, p.parameter) : NULL;
   if (!key || (pair && !p.second))
     rws_corrupt("invalid derived column key");
+  if (p.method == CHANGES) {
+    if (key->width != width)
+      rws_corrupt("invalid change key width");
+    /* The exception decoder copies bytes directly from this key. */
+    uint64_t offset = (uint64_t) p.start * width;
+    if (offset + n > key->bytes)
+      rws_corrupt("invalid derived column offset");
+    const uint8_t* base = key->data + (size_t) offset;
+    rws_decode_exceptions(r, bytes, n, width, dest, base);
+    return;
+  }
   if (p.method == LOG_DIFFERENCE) {
     if (later_row(&p, (uint64_t) p.start + count - 1) >= key->bytes / key->width)
       rws_corrupt("invalid derived column offset");
   } else if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
-  if (p.method == CHANGES) {
-    if (key->width != width)
-      rws_corrupt("invalid change key width");
-    const uint8_t* base = key->data + (size_t) p.start * width;
-    rws_decode_exceptions(r, bytes, n, width, dest, base);
-    return;
-  }
   size_t header = header_size(&p);
   if (header >= bytes)
     rws_corrupt("short derived column header");
@@ -1844,6 +1905,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   else if (p.method != QUOTIENT && p.method != REMAINDER)
     RWS_NEED_EXACT(r, exact_arithmetic());
   if (p.method == AFFINE) {
+    RWS_BOUND(header == HEADER + (size_t) SEGMENT_SIZE * p.parameter);
     uint32_t previous = 0;
     for (unsigned j = 0; j < p.parameter; j++) {
       const uint8_t* at = r->work + HEADER + j * SEGMENT_SIZE;
@@ -1862,5 +1924,9 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid derived column frame");
   rws_unshuffle((const uint8_t*) r->codes, r->work, n, width);
   p.tables = &r->recycled;
+  RWS_TRUSTED_BOUND(
+    p.start <= key->bytes / key->width && count <= key->bytes / key->width - p.start,
+    "checked above, and neither the segments nor the decoder write the key or the start"
+  );
   apply(&p, key, r->work, dest, count, width, fill, true);
 }

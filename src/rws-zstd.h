@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rws-bounds.h"
+
 /*
  * XXH64 with seed 0, from the copy of xxHash that Zstandard bundles. A
  * stream's digest covers what follows its header before the header
@@ -57,9 +59,11 @@ size_t rws_zstd_bound(size_t n);
  * the compressed size, or zero if that cannot be done: the output does not
  * fit, or there is no memory to compress with.
  */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
 /* Also try level 6 for text and metadata. */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
 /* The fewest and the most bytes that rws_zstd_raw_frame() writes a frame for. */
@@ -73,6 +77,7 @@ size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, vo
  * which is the point of it. Returns the size of the frame, or zero if it
  * does not fit, or if 'n' is not a size that such a frame is written for.
  */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capacity);
 
 /*
@@ -81,6 +86,7 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
  * valid compression of that many. The input can be one frame or several,
  * one after another. Each has to have data, and to give the size of it.
  */
+RWS_TAKES(source, source_size) RWS_TAKES(dest, n)
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n);
 
 /* As above, using the preceding bytes as a raw dictionary. */
@@ -120,6 +126,7 @@ void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance);
  * come after that of the last call in the same buffer. Blocks between the
  * two are taken in as part of the prefix.
  */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_match(
   rws_zstd_matcher* matcher,
   const uint8_t* bytes,
@@ -129,6 +136,7 @@ size_t rws_zstd_match(
   size_t capacity
 );
 
+RWS_TAKES(source, size) RWS_TAKES(prefix, length) RWS_TAKES(dest, n)
 bool rws_zstd_unprefix(
   rws_zstd_decoder* decoder,
   const void* source,

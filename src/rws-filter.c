@@ -465,8 +465,10 @@ static size_t pack_groups(const uint32_t* restrict codes, size_t count, unsigned
     return 0;
 
   unsigned pair = 2 * bits;
-  size_t done = (count / 8 - 2) * 8;
-  for (size_t i = 0; i < done; i += 8, dest += bits) {
+  size_t i = 0;
+  for (; i <= count - 24; i += 8, dest += bits) {
+    RWS_BOUND((count - i) * bits <= 8 * RWS_ROOM(dest));
+    RWS_BOUND(3 * bits <= RWS_ROOM(dest));
     uint64_t a = codes[i]     | (uint64_t) codes[i + 1] << bits;
     uint64_t b = codes[i + 2] | (uint64_t) codes[i + 3] << bits;
     uint64_t c = codes[i + 4] | (uint64_t) codes[i + 5] << bits;
@@ -497,7 +499,7 @@ static size_t pack_groups(const uint32_t* restrict codes, size_t count, unsigned
       RWS_STORE(dest + 16, high);
     }
   }
-  return done;
+  return i;
 }
 
 #if defined(__aarch64__)
@@ -721,6 +723,8 @@ static void unpack_bits(const uint8_t* restrict source, size_t count, unsigned b
    written its own header or dictionary first. Only the remaining codes
    need the scalar loops. As for unpack_bits(), allow RWS_PACK_SLACK
    readable bytes after the stream. */
+RWS_TAKES(codes, count) RWS_TAKES(dest, (count * bits + 7) / 8)
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 4 && bits <= 32)
 static void pack_codes(const uint32_t* codes, size_t count, unsigned bits, uint8_t* dest)
 {
   if (bits == 0)
@@ -730,6 +734,8 @@ static void pack_codes(const uint32_t* codes, size_t count, unsigned bits, uint8
   pack_bits(codes + done, count - done, bits, dest + rws_packed_size(done, bits));
 }
 
+RWS_TAKES(codes, count) RWS_TAKES(source, (count * bits + 7) / 8 + RWS_PACK_SLACK)
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 4 && bits <= 32)
 static void unpack_codes(const uint8_t* source, size_t count, unsigned bits, uint32_t* codes)
 {
   if (bits == 0) {
@@ -970,7 +976,7 @@ bool rws_plan_grid(
 
 /* What a plan has made of the elements that it has looked at. */
 typedef struct double_plan {
-  unsigned exponent;
+  unsigned exponent RWS_AT_MOST(RWS_MAX_EXPONENT);
   int64_t min; /* of the whole numbers, if there is 'any_regular' */
   int64_t max;
   bool any_regular;
@@ -982,6 +988,7 @@ typedef struct double_plan {
  * turns out to be: it finds the power of ten that an element needs, raises
  * the power of those before it, and sets special elements aside.
  */
+RWS_TAKES(data, 8 * to) RWS_TAKES(wholes, to)
 static bool plan_each(
   const uint8_t* data,
   size_t from,
@@ -1001,6 +1008,7 @@ static bool plan_each(
   bool any_regular = plan->any_regular;
 
   for (size_t i = from; i < to; i++) {
+    RWS_BOUND(exponent <= RWS_MAX_EXPONENT);
     double x;
     uint64_t bits;
     memcpy(&x, data + 8 * i, sizeof(x));
@@ -1108,7 +1116,7 @@ static bool plan_each(
  * of ten, so accepting it never changes the plan.
  */
 typedef struct run_plan {
-  unsigned exponent;
+  unsigned exponent RWS_AT_MOST(RWS_MAX_EXPONENT);
   uint64_t special[RWS_MAX_SPECIAL];
   int64_t min;
   int64_t max;
@@ -1368,6 +1376,7 @@ static size_t plan_pairs(
  * or is a known special element. Returns false on failure, with the plan as
  * it was.
  */
+RWS_TAKES(data, 8 * count) RWS_TAKES(wholes, count)
 static bool plan_run(
   const uint8_t* data,
   size_t count,
@@ -1426,6 +1435,8 @@ static bool plans_runs(const double_plan* plan)
 }
 
 /* Leaves in 'wholes' the whole number of each regular element. */
+RWS_TAKES(data, count * 8) RWS_TAKES(wholes, count)
+RWS_ENSURES_IF_TRUE(packing->exponent <= RWS_MAX_EXPONENT)
 static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing, int64_t* wholes)
 {
   double_plan plan = { 0, 0, 0, false };
@@ -1467,6 +1478,8 @@ bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* origina
   rws_packing hint = { 0 };
   hint.bits = 33;
   for (size_t i = 0; i < 4; i++) {
+    RWS_BOUND(hint.exponent <= RWS_MAX_EXPONENT);
+    RWS_BOUND(i * (count - 64) / 3 <= count - 64);
     rws_packing sample = { 0 };
     if (plan_doubles(data + 8 * (i * (count - 64) / 3), 64, &sample, wholes) &&
         sample.bits < hint.bits)
@@ -1510,6 +1523,7 @@ bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* origina
 /* The bits decide which elements are special. An element may have
    been regular at an earlier scale. Give the compiler a fixed number
    of comparisons per code, with no search or second pass. */
+RWS_TAKES(data, 8 * count) RWS_TAKES(wholes, count) RWS_TAKES(codes, count)
 static inline void encode_doubles(
   const uint8_t* restrict data,
   size_t count,
@@ -1535,6 +1549,7 @@ static inline void encode_doubles(
   }
 }
 
+RWS_TAKES(data, 8 * count) RWS_TAKES(wholes, count) RWS_TAKES(codes, count)
 static void double_codes(
   const uint8_t* restrict data,
   size_t count,
@@ -1559,6 +1574,7 @@ typedef enum {
 /* Add as integers so cancellation gives positive zero even when rounding
    downward. The base is at most 2^53 in magnitude. Select the bits
    after the arithmetic to preserve signed zeros and NaN payloads. */
+RWS_TAKES(codes, count) RWS_TAKES(dest, 8 * count)
 static inline void decode_doubles(
   const uint32_t* restrict codes,
   size_t count,
@@ -1600,6 +1616,7 @@ static inline void decode_doubles(
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((always_inline))
 #endif
+RWS_TAKES(codes, count) RWS_TAKES(dest, 8 * count)
 static inline void decode_at_scale(
   const uint32_t* restrict codes,
   size_t count,
@@ -1620,6 +1637,7 @@ static inline void decode_at_scale(
   }
 }
 
+RWS_TAKES(codes, count) RWS_TAKES(dest, 8 * count)
 static void doubles_from_codes(
   const uint32_t* restrict codes,
   size_t count,
@@ -1755,6 +1773,10 @@ void rws_unpack(
     return;
   }
 
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(source) >= (count * bits + 7) / 8 + RWS_PACK_SLACK,
+    "this is what the function takes of 'source', with 'count' for n / width"
+  );
   unpack_codes(source, count, bits, codes);
 
   if (width == 4)
@@ -2160,6 +2182,7 @@ static const double lattice_scales[LATTICE_MAX_PLACES + 1] = {
   1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9
 };
 
+RWS_TAKES(source, 4)
 static inline uint32_t load32(const uint8_t* source)
 {
   uint32_t value;
@@ -2180,32 +2203,42 @@ static inline uint32_t lattice_pattern(uint32_t k, double offset, double scale)
   return pattern;
 }
 
-/* The first element that takes 'terms' of the strides, or 'count'. */
-static inline size_t lattice_reach(const lattice_strides* strides, unsigned terms, size_t count)
+/* A band uses the same neighbours throughout. Each new stride becomes
+   usable at the sum of the strides up to and including it. */
+typedef struct lattice_band {
+  uint32_t a, b, c;
+  size_t end;
+} lattice_band;
+
+RWS_ENSURES(result == count || result == band->a + band->b + band->c)
+RWS_ENSURES(band->end <= count)
+static inline size_t lattice_start(const lattice_strides* strides, unsigned terms, size_t count, lattice_band* band)
 {
-  uint64_t sum = 0;
-  for (unsigned j = 0; j < terms; j++)
-    sum += strides->strides[j];
+  band->a = terms > 0 ? strides->strides[0] : 0;
+  band->b = terms > 1 ? strides->strides[1] : 0;
+  band->c = terms > 2 ? strides->strides[2] : 0;
+  uint64_t sum = (uint64_t) band->a + band->b + band->c;
+  uint64_t end = terms < strides->count && terms < LATTICE_MAX_STRIDES ? sum + strides->strides[terms] : count;
+  band->end = end < count ? (size_t) end : count;
   return sum < count ? (size_t) sum : count;
 }
 
-/* 'i' is at least the sum of the first 'terms' strides. */
-static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const uint32_t* strides, unsigned terms)
+RWS_TAKES(k, (i + 1) * 4) RWS_REQUIRES(i < RWS_BLOCK_SIZE / 8)
+RWS_REQUIRES(i >= band->a + band->b + band->c)
+static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const lattice_band* band, unsigned terms)
 {
   const uint8_t* at = k + 4 * i;
   if (terms == 0)
     return i ? load32(at - 4) : 0;
 
-  size_t a = strides[0];
+  size_t a = band->a, b = band->b, c = band->c;
   if (terms == 1)
     return load32(at - 4 * a);
 
-  size_t b = strides[1];
   uint32_t face = load32(at - 4 * a) + load32(at - 4 * b) - load32(at - 4 * (a + b));
   if (terms == 2)
     return face;
 
-  size_t c = strides[2];
   return face + load32(at - 4 * c) - load32(at - 4 * (a + c)) - load32(at - 4 * (b + c)) +
          load32(at - 4 * (a + b + c));
 }
@@ -2295,6 +2328,8 @@ static bool lattice_offset(double low, double high, double* offset)
  * if the block is not on the lattice. The caller still has to check the
  * elements, as an interval is only as exact as the arithmetic here.
  */
+RWS_TAKES(data, 8 * count) RWS_TAKES(keys, count) RWS_TAKES(k, 4 * count)
+RWS_TAKES(runs, LATTICE_MAX_RUNS) RWS_RETURNS_AT_MOST(LATTICE_MAX_RUNS)
 static unsigned lattice_runs(
   const uint8_t* data,
   const uint32_t* keys,
@@ -2373,12 +2408,13 @@ static inline void lattice_sample_bits(
   uint64_t* chosen_base
 ) {
   uint64_t bits = 0, base = 0;
-  for (size_t i = lattice_reach(strides, strides->count, count); i < count; i += 16) {
+  lattice_band band;
+  for (size_t i = lattice_start(strides, strides->count, count, &band); i < count; i += 16) {
     if (keys[i] == UINT32_MAX)
       continue;
     uint32_t value = load32(k + 4 * i);
-    bits += code_bits(zigzag32(value - lattice_prediction(k, i, strides->strides, strides->count)));
-    base += code_bits(zigzag32(value - lattice_prediction(k, i, NULL, 0)));
+    bits += code_bits(zigzag32(value - lattice_prediction(k, i, &band, strides->count)));
+    base += code_bits(zigzag32(value - lattice_prediction(k, i, &band, 0)));
   }
   if (bits * *chosen_base < *chosen_bits * base) {
     *chosen = *strides;
@@ -2425,11 +2461,11 @@ static void lattice_codes(
   const lattice_strides* strides,
   uint8_t* codes
 ) {
-  size_t i = 0;
   for (unsigned terms = 0; terms <= strides->count; terms++) {
-    size_t end = terms < strides->count ? lattice_reach(strides, terms + 1, count) : count;
-    for (; i < end; i++) {
-      uint32_t code = zigzag32(load32(k + 4 * i) - lattice_prediction(k, i, strides->strides, terms));
+    lattice_band band;
+    size_t start = lattice_start(strides, terms, count, &band);
+    for (size_t i = start; i < band.end; i++) {
+      uint32_t code = zigzag32(load32(k + 4 * i) - lattice_prediction(k, i, &band, terms));
       if (keys[i] == UINT32_MAX)
         code = UINT32_MAX;
       memcpy(codes + 4 * i, &code, 4);
@@ -2439,6 +2475,9 @@ static void lattice_codes(
 
 /* Zero unless the block is on a lattice and takes fewer than 'best'
    bytes that way. 'dest' holds the codes and their planes meanwhile. */
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8) RWS_TAKES(data, count * 8) RWS_TAKES(keys, count)
+RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(best <= RWS_BLOCK_SIZE) RWS_RETURNS_AT_MOST(best)
 static size_t encode_lattice(
   rws_block_workspace* w,
   const uint8_t* data,
@@ -2468,6 +2507,8 @@ static size_t encode_lattice(
 
     size_t start = 0;
     for (unsigned j = 0; j < n_runs; j++) {
+      RWS_BOUND(start <= count);
+      RWS_TRUSTED_BOUND(start + runs[j].length <= count, "lattice_runs() splits 'count' elements into runs, so their lengths add up to it");
       if (!lattice_matches(k + 4 * start, keys + start, runs[j].length, runs[j].offset, scale))
         n_runs = 0;
       else
@@ -2654,6 +2695,7 @@ size_t rws_encode_float32(
   return best < n && best < limit ? best : 0;
 }
 
+RWS_TAKES(planes, 4 * count) RWS_REQUIRES(i < count)
 static inline uint32_t plane_code(const uint8_t* planes, size_t count, size_t i)
 {
   return (uint32_t) planes[i] | (uint32_t) planes[count + i] << 8 |
@@ -2700,6 +2742,7 @@ static inline bool lattice_offset_allowed(const uint8_t* at)
 /* The doubles of a run. Each float is zero or normal, so the processor
    widens it to what widen_float() gives, whether or not it flushes
    subnormals to zero, and a group of them at once. */
+RWS_TAKES(k, 4 * count) RWS_TAKES(dest, 8 * count)
 static void lattice_values(
   const uint8_t* restrict k,
   size_t count,
@@ -2709,6 +2752,7 @@ static void lattice_values(
 ) {
   size_t i = 0;
   for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
+    RWS_BOUND(8 * i + 8 * FLOAT32_GROUP <= 8 * count);
     for (size_t j = i; j < i + FLOAT32_GROUP; j++) {
       double value = (double) lattice_float(load32(k + 4 * j), offset, scale);
       RWS_STORE(dest + 8 * j, value);
@@ -2734,12 +2778,18 @@ static inline uint32_t lattice_difference(uint32_t code)
  * and the next, where the prediction itself has seven loads. A reserved
  * code is a step of zero. Returns whether there is one.
  */
+RWS_TAKES(codes, 4 * count) RWS_TAKES(k, 4 * count)
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
 static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
 {
   size_t a = strides->count > 1 ? strides->strides[1] : 0;
   size_t b = strides->count > 2 ? strides->strides[2] : 0;
-  size_t face = strides->count > 1 ? lattice_reach(strides, 2, count) : count;
-  size_t cell = strides->count > 2 ? lattice_reach(strides, 3, count) : count;
+  uint64_t first = (uint64_t) strides->strides[0] + a;
+  uint64_t second = first + b;
+  size_t face = strides->count > 1 && first < count ? (size_t) first : count;
+  size_t cell = strides->count > 2 && second < count ? (size_t) second : count;
+  RWS_BOUND(face == count || face >= a);
+  RWS_BOUND(cell == count || cell >= a + b);
 
   uint32_t reserved = 0;
   size_t i = 0;
@@ -2756,6 +2806,7 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
     memcpy(k + 4 * i, &step, 4);
   }
   for (; i < count; i++) {
+    RWS_BOUND(a + b <= i);
     uint32_t code = load32(codes + 4 * i);
     uint32_t before = load32(k + 4 * (i - a)) + load32(k + 4 * (i - b)) - load32(k + 4 * (i - a - b));
     uint32_t step = code == UINT32_MAX ? 0 : before + lattice_difference(code);
@@ -2765,6 +2816,7 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
 
   uint32_t value = 0;
   for (i = 0; i < count; i++) {
+    RWS_BOUND(4 * i + 4 <= count * 4);
     value += load32(k + 4 * i);
     memcpy(k + 4 * i, &value, 4);
   }
@@ -2772,20 +2824,22 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
 }
 
 /* The numbers of a block with any other strides. */
+RWS_TAKES(codes, 4 * count) RWS_TAKES(k, 4 * count) RWS_REQUIRES(strides->count <= LATTICE_MAX_STRIDES)
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
 static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
 {
   bool reserved = false;
-  size_t i = 0;
   for (unsigned terms = 0; terms <= strides->count; terms++) {
-    size_t end = terms < strides->count ? lattice_reach(strides, terms + 1, count) : count;
-    for (; i < end; i++) {
+    lattice_band band;
+    size_t start = lattice_start(strides, terms, count, &band);
+    for (size_t i = start; i < band.end; i++) {
       uint32_t code = load32(codes + 4 * i);
       uint32_t value;
       if (code == UINT32_MAX) {
         reserved = true;
         value = i ? load32(k + 4 * (i - 1)) : 0;
       } else {
-        value = lattice_prediction(k, i, strides->strides, terms) + lattice_difference(code);
+        value = lattice_prediction(k, i, &band, terms) + lattice_difference(code);
       }
       memcpy(k + 4 * i, &value, 4);
     }
@@ -2793,8 +2847,12 @@ static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_str
   return reserved;
 }
 
+RWS_TAKES(dest, 8 * count) RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
+RWS_REQUIRES(bytes >= FLOAT32_HEADER && bytes <= RWS_BLOCK_SIZE && bytes <= r->work_room)
+RWS_REQUIRES(r->work_room >= 8 * count && r->work_room >= FLOAT32_HEADER + 2)
 static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t special, uint8_t* dest)
 {
+  RWS_BOUND(r->work_room >= bytes);
   if (!rws_has_feature(r->block_versions, RWS_VERSION_FLOAT32_LATTICE))
     rws_corrupt("invalid float32 block");
   RWS_NEED_EXACT(r, rws_exact_division());
@@ -2803,6 +2861,7 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   size_t left = bytes - FLOAT32_HEADER;
   if (left < 2)
     rws_corrupt("invalid float32 lattice");
+  RWS_TRUSTED_BOUND(bytes >= FLOAT32_HEADER + 2, "the function requires FLOAT32_HEADER of them, and 'left' is what is past those");
   unsigned places = at[0];
   lattice_strides strides = { { 0 }, at[1] };
   at += 2;
@@ -2811,17 +2870,20 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
       left < 4 * (size_t) strides.count + 1)
     rws_corrupt("invalid float32 lattice");
 
+  RWS_GHOST(unsigned n_strides = strides.count;)
   for (unsigned j = 0; j < strides.count; j++) {
     uint32_t stride = load32(at + 4 * j);
     if (stride < 1 || stride >= count || (j && stride <= strides.strides[j - 1]))
       rws_corrupt("invalid float32 lattice");
     strides.strides[j] = stride;
+    RWS_TRUSTED_BOUND(strides.count == n_strides, "a stride is stored in its own place, which is before the count");
   }
   /* Those are the differences that no strides give. */
   if (strides.count == 1 && strides.strides[0] == 1)
     rws_corrupt("invalid float32 lattice");
   at += 4 * strides.count;
   left -= 4 * strides.count;
+  RWS_BOUND(RWS_ROOM(at) >= left);
 
   unsigned n_runs = *at++;
   left--;
@@ -2832,6 +2894,8 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   lattice_run runs[LATTICE_MAX_RUNS];
   size_t covered = 0;
   for (unsigned j = 0; j < n_runs; j++) {
+    RWS_BOUND(left > LATTICE_RUN_BYTES * (size_t) (n_runs - j));
+    RWS_BOUND(RWS_ROOM(at) >= left);
     runs[j].length = load32(at);
     memcpy(&runs[j].offset, at + 4, 8);
     if (runs[j].length < 1 || runs[j].length > count - covered || !lattice_offset_allowed(at + 4))
@@ -2860,6 +2924,8 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   double scale = lattice_scales[places];
   size_t start = 0;
   for (unsigned j = 0; j < n_runs; j++) {
+    RWS_BOUND(start <= count);
+    RWS_TRUSTED_BOUND(start + runs[j].length <= count, "the loop over the runs above stops unless their lengths add up to 'count'");
     lattice_values(k + 4 * start, runs[j].length, runs[j].offset, scale, dest + 8 * start);
     start += runs[j].length;
   }
@@ -2919,7 +2985,10 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   size_t i = 0;
   size_t end = codes ? stride : count;
   for (;;) {
+    RWS_BOUND(end <= count);
     for (; i < end; i++) {
+      RWS_BOUND(8 * end <= n);
+      RWS_BOUND(8 * i + 8 <= 8 * end);
       uint32_t code;
       if (codes)
         memcpy(&code, codes + 4 * i, 4);
@@ -2945,6 +3014,8 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
       return;
 
     for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
+      RWS_BOUND(i >= stride);
+      RWS_BOUND(8 * i + 8 * FLOAT32_GROUP <= n);
       if (!decode_float32_group(codes + 4 * i, keys + 4 * (i - stride), keys + 4 * i, dest + 8 * i))
         break;
     }
@@ -3179,6 +3250,7 @@ static bool decimal_deltas(
 
   size_t done = 0;
   while (done < count) {
+    RWS_BOUND(*exponent <= RWS_MAX_EXPONENT);
     /* The first group of differences needs one more value. */
     size_t end = done == 0 ? DELTA_GROUP + 1 : done + DELTA_GROUP;
     end = end < count ? end : count;
@@ -3209,6 +3281,7 @@ static bool decimal_deltas(
        wide at this one is too wide at every later one. Both operands lie
        in [-2^53, 2^53]. */
     for (i = done == 0 ? 1 : done; i < end; i++) {
+      RWS_BOUND(i >= 1 && i < count);
       int64_t diff = wholes[i] - wholes[i - 1];
       *low = diff < *low ? diff : *low;
       *high = diff > *high ? diff : *high;
@@ -3325,6 +3398,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
     RWS_NEED_EXACT(r, rws_exact_division());
 
   int64_t value, low;
+  RWS_BOUND(r->work_room >= DELTA_HEADER);
   memcpy(&value, r->work, 8);
   memcpy(&low, r->work + 8, 8);
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
@@ -3359,6 +3433,9 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
 
+RWS_RETURNS_ZERO_OR_AT_LEAST(PATCH_HEADER)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_RETURNS_AT_MOST(n)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, const rws_packing* plan, size_t budget, uint8_t* dest)
 {
@@ -3378,6 +3455,8 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
     limit = RWS_PATCH_LIMIT;
 
   for (size_t i = 0; i < count; i++) {
+    RWS_BOUND(exceptions <= limit);
+    RWS_BOUND(RWS_ROOM(next) + exceptions * (2 + width) >= RWS_BLOCK_SIZE - PATCH_HEADER);
     const uint8_t* from = data + i * width;
     int64_t whole = 0;
     bool regular;
@@ -3406,7 +3485,7 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
       w->codes[i] = 0;
     }
   }
-  size_t size = (size_t) (next - dest) + packed;
+  size_t size = PATCH_HEADER + (size_t) exceptions * (2 + width) + packed;
   if (!exceptions || size >= n || size >= budget)
     return 0;
   memcpy(dest, &base, 8);
@@ -3461,6 +3540,7 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid patch header");
   int64_t base;
   uint16_t exceptions;
+  RWS_BOUND(r->work_room >= PATCH_HEADER);
   memcpy(&base, r->work, 8);
   unsigned exponent = r->work[8], bits = r->work[9];
   memcpy(&exceptions, r->work + 10, 2);
@@ -3522,6 +3602,8 @@ static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
 
+/* In an unsigned note, the powers from -RWS_SCALE_LIMIT to -1 are the largest integers. */
+RWS_REQUIRES(power <= RWS_SCALE_LIMIT || power >= 0 - RWS_SCALE_LIMIT)
 static double at_scale(int32_t digits, int power)
 {
   return power < 0 ? digits / scale_powers[-power] : digits * scale_powers[power];
@@ -3591,6 +3673,8 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
     return 0;
   unsigned misses = 0;
   for (size_t i = 0; i < 32; i++) {
+    RWS_BOUND(i * count <= 31 * count);
+    RWS_BOUND(32 * (i * count / 32) <= 31 * count);
     int32_t digits;
     uint8_t scale;
     if (!decimal_digits(&w->decimals, data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
@@ -3627,10 +3711,14 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   if (min > max || header >= n)
     return 0;
   uint8_t* exception = dest + SCALES_HEADER;
+  RWS_GHOST(size_t copied = 0;)
   for (size_t i = 0; i < count; i++) {
+    RWS_BOUND(RWS_ROOM(exception) + 8 * copied >= RWS_BLOCK_SIZE - SCALES_HEADER);
     if (scales[i] == RWS_SCALE_EXCEPTION) {
+      RWS_TRUSTED_BOUND(copied < exceptions, "the passes above counted each RWS_SCALE_EXCEPTION that they left in 'scales'");
       memcpy(exception, data + 8 * i, 8);
       exception += 8;
+      RWS_GHOST(copied++;)
       w->codes[i] = 0;
     } else {
       w->codes[i] -= (uint32_t) min;
@@ -3658,6 +3746,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
 
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
+  RWS_BOUND(r->work_room >= RWS_PACK_SLACK);
   RWS_NEED_EXACT(r, rws_exact_division());
   if (bytes < SCALES_HEADER)
     rws_corrupt("invalid scale header");
@@ -3684,6 +3773,8 @@ void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 
   size_t used = 0;
   for (size_t i = 0; i < count; i++) {
+    RWS_BOUND(used <= exceptions);
+    RWS_TRUSTED_BOUND(r->work_room >= bytes, "the function requires it, and the bytes stored in 'dest' are none of the reader's");
     if (scales[i] == RWS_SCALE_EXCEPTION) {
       if (used == exceptions || r->codes[i] != 0)
         rws_corrupt("invalid scale exception");

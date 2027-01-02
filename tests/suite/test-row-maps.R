@@ -167,6 +167,16 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   large <- with_digest(c(header, prefix, rep(zeros, 8L), stored(c(raw(4), item))))
   expect_error(rws_unserialize(large), "invalid row map reuse")
 
+  # The last row number is in a second block, after a full piece of
+  # 65,536 indices. Only the last source row is nonzero.
+  indexed <- function(last) {
+    start <- c(writeBin(1L, raw()), as.raw(12), marker, as.raw(c(0, 2)), varints(65537L))
+    end <- c(writeBin(last, raw()), as.raw(31))
+    with_digest(c(header, prefix, rep(zeros, 8L), stored(start), zeros, stored(end)))
+  }
+  expect_identical(rws_unserialize(indexed(524288L))[[2L]], c(integer(65536L), 1L))
+  expect_error(rws_unserialize(indexed(524289L)), "invalid row map index")
+
   mask <- as.raw(c(rep(255, 128), 0))
   stream <- function(slot = 0L, mode = 1L, n = 1024L, body = mask, tag = 12L) {
     data <- c(
@@ -192,6 +202,19 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   mask[129] <- as.raw(2)
   expect_error(rws_unserialize(stream(n = 1025)), "invalid row map bitmap")
   expect_error(rws_unserialize(stream(mode = 2, body = writeBin(2:1025, raw()))), "invalid row map index")
+
+  # Shrink an index to a bitmap and grow it again. Each reuse must
+  # take both the length and the positions of the most recent map.
+  mapped <- c(as.raw(12), marker, as.raw(0))
+  reuse <- c(mapped, as.raw(0))
+  reverse <- c(mapped, as.raw(2), varints(1025), writeBin(1024:0, raw(), endian = "little"))
+  first <- c(mapped, as.raw(1), varints(1024), as.raw(c(rep(255, 128), 0)))
+  data <- c(
+    as.raw(c(17, 6, 12)), varints(1025), writeBin(1:1025, raw(), endian = "little"),
+    reverse, first, reuse, reverse, reuse, as.raw(31)
+  )
+  out <- rws_unserialize(with_digest(c(header, stored(data))))
+  expect_identical(out, list(1:1025, 1025:1, 1:1024, 1:1024, 1025:1, 1025:1))
 
   # An existing map for 1,025 rows cannot index a shorter key.
   data <- c(

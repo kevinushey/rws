@@ -29,12 +29,6 @@
 
 #include "rws-internal.h"
 
-/* File buffering is tunable. The compressed writer stages one block,
-   and the reader must be able to fetch a whole stored block at once. */
-#define RWS_IO_BUFFER_SIZE ((size_t) 1 << 18)
-#define RWS_INPUT_BUFFER_SIZE \
-  (RWS_IO_BUFFER_SIZE < RWS_BLOCK_SIZE ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE)
-
 /* ---- platform ---- */
 
 #ifdef _WIN32
@@ -184,9 +178,8 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
   if (first < n)
     memcpy(prefix->bytes, data + first, n - first);
   prefix->next = (at + n) % RWS_TEXT_HISTORY_SIZE;
-  prefix->size += n;
-  if (prefix->size > RWS_PREFIX_SIZE)
-    prefix->size = RWS_PREFIX_SIZE;
+  size_t size = prefix->size + n;
+  prefix->size = size < RWS_PREFIX_SIZE ? size : RWS_PREFIX_SIZE;
 }
 
 /* A reader may retain a long raw vector without ever needing a prefix.
@@ -195,6 +188,7 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
    wrap: small blocks that each use all of it do not each have it moved. */
 const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n)
 {
+  RWS_BOUND(n <= prefix->size);
   if (prefix->next != 0 && prefix->next < n) {
     size_t first = prefix->size - prefix->next;
     memmove(prefix->bytes + first, prefix->bytes, prefix->next);
@@ -202,6 +196,7 @@ const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n)
     prefix->next = prefix->size;
   }
   size_t end = prefix->next ? prefix->next : RWS_TEXT_HISTORY_SIZE;
+  RWS_BOUND(n <= end);
   return prefix->bytes + (end - n);
 }
 
@@ -211,19 +206,20 @@ const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n)
 #define RWS_TEMP_SUFFIX_MAX 32
 
 /* How much of 'path' comes before the name of the file. */
-static size_t directory_length(const char* path)
+RWS_TAKES(path, n) RWS_RETURNS_AT_MOST(n)
+static size_t directory_length(const char* path, size_t n)
 {
-  size_t length = 0;
-  for (size_t i = 0; path[i] != '\0'; i++) {
+  while (n != 0) {
+    char c = path[n - 1];
 #ifdef _WIN32
-    if (path[i] == '/' || path[i] == '\\' || path[i] == ':')
+    if (c == '/' || c == '\\' || c == ':')
 #else
-    if (path[i] == '/')
+    if (c == '/')
 #endif
-      length = i + 1;
+      break;
+    n--;
   }
-
-  return length;
+  return n;
 }
 
 #ifndef _WIN32
@@ -231,7 +227,9 @@ static size_t directory_length(const char* path)
    can change the working directory or redirect a directory symlink. */
 static void open_parent(rws_writer* w)
 {
-  size_t prefix = directory_length(w->path);
+  char* path = w->path;
+  size_t length = strlen(path);
+  size_t prefix = directory_length(path, length);
   if (prefix == 0 && w->directory != AT_FDCWD)
     return;
 
@@ -243,10 +241,10 @@ static void open_parent(rws_writer* w)
 # else
   int mode = O_RDONLY;
 # endif
-  char* name = w->path + prefix;
+  char* name = path + prefix;
   char first = *name;
   *name = '\0';
-  int fd = openat(w->directory, prefix ? w->path : ".", mode | O_DIRECTORY | O_CLOEXEC);
+  int fd = openat(w->directory, prefix ? path : ".", mode | O_DIRECTORY | O_CLOEXEC);
   *name = first;
   if (fd < 0)
     rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
@@ -254,7 +252,7 @@ static void open_parent(rws_writer* w)
   if (w->directory >= 0)
     close(w->directory);
   w->directory = fd;
-  memmove(w->path, name, strlen(name) + 1);
+  memmove(path, name, length - prefix + 1);
 }
 
 /*
@@ -326,10 +324,11 @@ static int destination_mode(rws_writer* w, bool resolve)
 
 /*
  * Create a file that does not exist yet, named by the first 'prefix'
- * bytes of 'w->path', then 'stem', this process and a count. Its name is
+ * bytes already in 'temp', then 'stem', this process and a count. Its name is
  * left in 'temp', which has 'size' bytes. Returns a descriptor for
  * writing, or -1 with errno set.
  */
+RWS_TAKES(temp, size) RWS_REQUIRES(prefix < size)
 static int create_temporary_file(
   const rws_writer* w,
   char* temp,
@@ -339,8 +338,6 @@ static int create_temporary_file(
   int mode
 )
 {
-  memcpy(temp, w->path, prefix);
-
   int pid = process_id();
   for (unsigned i = 0; i < 1024; i++) {
     int written = snprintf(temp + prefix, size - prefix, "%s.%d.%u.tmp", stem, pid, i);
@@ -374,11 +371,14 @@ static void open_temporary_file(rws_writer* w)
 #else
   int mode = destination_mode(w, true);
 #endif
-  size_t length = strlen(w->path);
+  const char* path = w->path;
+  size_t length = strlen(path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
   char* temp = malloc(size);
   if (temp == NULL)
     rws_no_memory("rws: cannot allocate memory");
+
+  memcpy(temp, path, length);
 
   /* The destination's name with a suffix can be longer than a file
      name may be when the destination's own is not. Platforms report
@@ -386,7 +386,7 @@ static void open_temporary_file(rws_writer* w)
      in the same directory. */
   int fd = create_temporary_file(w, temp, size, length, "", mode);
   if (fd < 0)
-    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws", mode);
+    fd = create_temporary_file(w, temp, size, directory_length(path, length), "rws", mode);
 
   if (fd < 0) {
     int error = errno;
@@ -400,13 +400,20 @@ static void open_temporary_file(rws_writer* w)
     rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 }
 
-static void set_destination(rws_writer* w, const char* path)
+RWS_TAKES(path, size) RWS_RETURNS(size)
+static char* copy_path(const char* path, size_t size)
 {
-  size_t size = strlen(path) + 1;
-  w->requested_path = malloc(size);
-  if (w->requested_path == NULL)
+  char* copy = malloc(size);
+  if (copy == NULL)
     rws_no_memory("rws: cannot allocate memory");
-  memcpy(w->requested_path, path, size);
+  memcpy(copy, path, size);
+  return copy;
+}
+
+RWS_TAKES(path, size) RWS_REQUIRES(size > 0) RWS_PRESERVES(w, size)
+static void set_destination(rws_writer* w, const char* path, size_t size)
+{
+  w->requested_path = copy_path(path, size);
 
   /* It would be the current directory on Windows, and a new file elsewhere. */
   if (path[0] == '\0')
@@ -420,16 +427,13 @@ static void set_destination(rws_writer* w, const char* path)
     rws_io_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
 #else
   w->directory = AT_FDCWD;
-  w->path = malloc(size);
-  if (w->path == NULL)
-    rws_no_memory("rws: cannot allocate memory");
-  memcpy(w->path, path, size);
+  w->path = copy_path(path, size);
 #endif
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
-  set_destination(w, path);
+  set_destination(w, path, strlen(path) + 1);
   w->capacity = compress ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE;
   w->buffer = malloc(w->capacity);
   if (compress)
@@ -506,12 +510,16 @@ void rws_writer_open_memory(rws_writer* w)
 /* Make room for 'n' bytes after the 'size' bytes in use. */
 static void grow(uint8_t** buffer, size_t* capacity, size_t size, size_t n)
 {
-  if (*capacity - size >= n)
+  if (n > SIZE_MAX - size)
+    rws_no_memory("rws: the buffer would be too large");
+
+  size_t needed = size + n;
+  if (*capacity >= needed)
     return;
 
   size_t grown = *capacity * 2;
-  if (grown < size + n)
-    grown = size + n;
+  if (grown < needed)
+    grown = needed;
 
   uint8_t* data = realloc(*buffer, grown);
   if (data == NULL)
@@ -539,12 +547,12 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 
   /* The header is hashed at the end, once its bitmap is final. */
   size_t header = 0;
-  if (w->output_size < RWS_HEADER_SIZE)
-    header = RWS_HEADER_SIZE - w->output_size < n ? RWS_HEADER_SIZE - w->output_size : n;
+  if (w->file_size < RWS_HEADER_SIZE)
+    header = RWS_HEADER_SIZE - w->file_size < n ? RWS_HEADER_SIZE - w->file_size : n;
   rws_hash_update(w->hash, (const uint8_t*) data + header, n - header);
 
   /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
-  w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
+  w->file_size = n > SIZE_MAX - w->file_size ? SIZE_MAX : w->file_size + n;
 }
 
 /*
@@ -552,7 +560,7 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
  * That is not a given, as it is for what a buffer holds: the same data can
  * be borrowed over and over, and is nowhere in memory a second time.
  */
-static void check_result_size(const rws_writer* w, size_t n)
+static void check_result_size(const rws_writer* w, uint64_t n)
 {
   if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
     rws_error("rws: the result is too large for a raw vector");
@@ -566,22 +574,24 @@ void* rws_writer_scratch(rws_writer* w, size_t n)
   /* nothing in it is wanted, so realloc() would copy it for nothing */
   free(w->scratch);
   w->scratch_capacity = 0;
-  w->scratch = malloc(n);
-  if (w->scratch == NULL)
+  w->scratch = NULL;
+  void* data = malloc(n);
+  if (data == NULL)
     rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) n);
 
   w->scratch_capacity = n;
-  return w->scratch;
+  w->scratch = data;
+  return data;
 }
 
 void rws_writer_swap_scratch(rws_writer* w)
 {
   void* scratch = w->scratch;
   size_t capacity = w->scratch_capacity;
-  w->scratch = w->scratch_aside;
   w->scratch_capacity = w->scratch_aside_capacity;
-  w->scratch_aside = scratch;
+  w->scratch = w->scratch_aside;
   w->scratch_aside_capacity = capacity;
+  w->scratch_aside = scratch;
 }
 
 static void release_past(void** space, size_t* capacity, size_t* released)
@@ -609,12 +619,14 @@ void* rws_writer_plan(rws_writer* w, size_t n)
 
   free(w->plan);
   w->plan_capacity = 0;
-  w->plan = malloc(n);
-  if (w->plan == NULL)
+  w->plan = NULL;
+  void* data = malloc(n);
+  if (data == NULL)
     rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) n);
 
   w->plan_capacity = n;
-  return w->plan;
+  w->plan = data;
+  return data;
 }
 
 /* A stable span follows the bytes already buffered or emitted as blocks. */
@@ -623,14 +635,15 @@ void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
   /* which keeps the size of what is borrowed within that of a raw vector */
   check_result_size(w, n);
 
+  RWS_BOUND(w->n_borrowed <= w->borrowed_capacity);
   if (w->n_borrowed == w->borrowed_capacity) {
     size_t capacity = w->borrowed_capacity == 0 ? 16 : w->borrowed_capacity * 2;
     rws_borrowed* borrowed = realloc(w->borrowed, capacity * sizeof(rws_borrowed));
     if (borrowed == NULL)
       rws_no_memory("rws: cannot allocate memory");
 
-    w->borrowed = borrowed;
     w->borrowed_capacity = capacity;
+    w->borrowed = borrowed;
   }
 
   size_t offset = w->blocks ? w->output_size : w->size;
@@ -639,33 +652,67 @@ void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
   w->borrowed_size += n;
 }
 
-/* Make room in place, moving only what followed the first span. */
-static void finish_borrowed(rws_writer* w, uint8_t** buffer, size_t* capacity, size_t* size)
+/* The offsets are in order of insertion. Both ways of filling in the
+   spans go backwards, taking 'n' out of the bytes still to be placed. */
+static void check_span(size_t offset, size_t end, size_t n, size_t left)
 {
-  check_result_size(w, *size);
-  grow(buffer, capacity, *size, (size_t) w->borrowed_size);
+  if (offset > end || n > left)
+    rws_error("rws: internal error: inconsistent borrowed span");
+}
 
-  size_t end = *size;
-  *size += (size_t) w->borrowed_size;
-  while (w->n_borrowed) {
-    const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
-    uint8_t* from = *buffer + span->offset;
-    memmove(from + w->borrowed_size, from, end - span->offset);
-    w->borrowed_size -= span->n;
-    memcpy(from + w->borrowed_size, span->data, span->n);
-    end = span->offset;
+static void check_spans_done(size_t left)
+{
+  if (left != 0)
+    rws_error("rws: internal error: inconsistent borrowed size");
+}
+
+/* Make room in place, moving only what followed the first span. */
+static void finish_borrowed(rws_writer* w)
+{
+  size_t end = w->blocks ? w->output_size : w->size;
+  check_result_size(w, end);
+  size_t left = (size_t) w->borrowed_size;
+  uint8_t* bytes;
+  if (w->blocks) {
+    grow(&w->output, &w->output_capacity, end, left);
+    w->output_size = end + left;
+    bytes = w->output;
+  } else {
+    grow(&w->buffer, &w->capacity, end, left);
+    w->size = end + left;
+    bytes = w->buffer;
   }
+
+  /* Each span follows the buffered bytes up to its offset. Moving
+     backwards leaves the earlier spans and those bytes to place. */
+  RWS_GHOST(size_t total = end + left;)
+  RWS_BOUND(total <= RWS_ROOM(bytes));
+  while (w->n_borrowed) {
+    RWS_BOUND(end <= total && left <= total - end);
+    const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
+    size_t offset = span->offset;
+    size_t n = span->n;
+    check_span(offset, end, n, left);
+    const void* data = span->data;
+    memmove(bytes + offset + left, bytes + offset, end - offset);
+    left -= n;
+    memcpy(bytes + offset + left, data, n);
+    end = offset;
+  }
+  check_spans_done(left);
+  w->borrowed_size = 0;
 }
 
 void rws_pins_grow(rws_pins* pins)
 {
+  RWS_BOUND(pins->n_added <= pins->capacity);
   size_t capacity = pins->capacity == 0 ? 1024 : 2 * pins->capacity;
   SEXP* added = realloc(pins->added, capacity * sizeof(SEXP));
   if (added == NULL)
     rws_no_memory("rws: cannot allocate memory");
 
-  pins->added = added;
   pins->capacity = capacity;
+  pins->added = added;
 }
 
 /* The list may take up to 4,096 entries, or a sixteenth of the table's slots
@@ -811,7 +858,10 @@ uint64_t rws_fit_hash(SEXP x)
    the writer holds it. */
 static void hash_fit_sources(rws_writer* w)
 {
-  for (; w->fit_hashed < w->fit_sources.count; w->fit_hashed++) {
+  size_t count = w->fit_sources.count;
+  if (count > w->fit_kept_capacity)
+    rws_error("rws: internal error: inconsistent fit source count");
+  for (; w->fit_hashed < count; w->fit_hashed++) {
     rws_fit_source* source = &w->fit_kept[w->fit_hashed];
     source->hash = rws_fit_hash(source->vector);
   }
@@ -846,19 +896,14 @@ void rws_writer_before_callback(rws_writer* w)
   }
   rws_snapshot_repeats(w);
 
-  if (w->n_borrowed != 0) {
-    /* Match the offsets recorded by rws_writer_borrow(). */
-    if (w->blocks)
-      finish_borrowed(w, &w->output, &w->output_capacity, &w->output_size);
-    else
-      finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
-  }
+  if (w->n_borrowed != 0)
+    finish_borrowed(w);
 }
 
 void rws_writer_poll(rws_writer* w)
 {
-  if (w->on_poll != NULL)
-    w->on_poll(w);
+  if (w->poll != NULL)
+    w->poll->count(w->poll);
   if (!rws_interrupt_held(&w->hold))
     return;
 
@@ -913,17 +958,26 @@ void rws_writer_flush(rws_writer* w, unsigned width)
    partially constructed workspace. Subdivision allocates split lazily. */
 static void init_workspace(rws_block_workspace* space)
 {
-  space->frame_bound = rws_zstd_bound(RWS_BLOCK_SIZE);
-  space->work = malloc(RWS_BLOCK_SIZE + 3 * RWS_BLOCK_HEADER_MAX + 2 * space->frame_bound);
+  size_t bound = rws_zstd_bound(RWS_BLOCK_SIZE);
+  size_t fixed = RWS_BLOCK_SIZE + 3 * RWS_BLOCK_HEADER_MAX;
+  if (bound < RWS_BLOCK_SIZE || bound > (SIZE_MAX - fixed) / 2)
+    rws_error("rws: invalid compression bound");
+
+  uint8_t* work = malloc(fixed + 2 * bound);
+  if (work == NULL)
+    rws_no_memory("rws: cannot allocate memory");
+
+  space->frame_extra = bound - RWS_BLOCK_SIZE;
+  space->work = work;
+  space->first = work + RWS_BLOCK_HEADER_MAX;
+  space->second = work + RWS_BLOCK_SIZE + 2 * RWS_BLOCK_HEADER_MAX;
+  space->third = work + fixed + bound;
+
   space->codes = malloc(RWS_BLOCK_SIZE);
   space->wholes = malloc(RWS_BLOCK_SIZE);
   space->encoder = rws_zstd_encoder_create();
-  if (space->work == NULL || space->codes == NULL || space->wholes == NULL || space->encoder == NULL)
+  if (space->codes == NULL || space->wholes == NULL || space->encoder == NULL)
     rws_no_memory("rws: cannot allocate memory");
-
-  space->first = space->work + RWS_BLOCK_HEADER_MAX;
-  space->second = space->first + RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX;
-  space->third = space->second + space->frame_bound + RWS_BLOCK_HEADER_MAX;
 }
 
 static void free_workspace(rws_block_workspace* space)
@@ -964,13 +1018,17 @@ void rws_writer_reserve(rws_writer* w, size_t n)
   if (w->capacity - w->size >= n)
     return;
 
-  if (writer_streams(w))
+  if (writer_streams(w)) {
+    if (RWS_UNLIKELY(n > w->capacity))
+      rws_error("rws: internal error: write exceeds stream buffer size");
     flush_buffer(w, 1);
-  else
+  } else {
     grow(&w->buffer, &w->capacity, w->size, n);
+  }
 }
 
 /* Stable payloads may be borrowed until commit. */
+RWS_TAKES(data, n)
 static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
 {
   if (n == 0)
@@ -978,8 +1036,10 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
 
   /* Data that would fill the buffer bypasses it. So do elements that are
      worth filtering, since a block is filtered as a whole. */
-  bool direct = n >= w->capacity || (w->blocks && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE);
-  if (direct && writer_streams(w)) {
+  bool blocks = w->blocks;
+  bool streams = writer_streams(w);
+  bool direct = n >= w->capacity || (blocks && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE);
+  if (streams && direct) {
     rws_writer_flush(w, 1);
     if (!w->blocks) {
       /* straight to the file, without a copy */
@@ -992,10 +1052,11 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
   }
 
   rws_writer_reserve(w, n);
-  memcpy(w->buffer + w->size, data, n);
+  uint8_t* dest = w->buffer + w->size;
+  w->size += n;
+  memcpy(dest, data, n);
   if (stable)
     w->payload_bytes += n;
-  w->size += n;
 }
 
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind)
@@ -1105,41 +1166,70 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
 
 /* Cut off what a buffer holds past the 'size' bytes in use, if that is
    enough for the system to get it back. */
-static void release_tail(uint8_t** buffer, size_t* capacity, size_t size)
+RWS_TAKES(buffer, size) RWS_RETURNS(size)
+static uint8_t* release_tail(uint8_t* buffer, size_t* capacity, size_t size)
 {
   if (size == 0 || *capacity - size < RWS_RELEASE_SIZE)
-    return;
+    return buffer;
 
   /* it is still there, and as large, if this fails */
-  uint8_t* data = realloc(*buffer, size);
-  if (data == NULL)
-    return;
+  uint8_t* data = realloc(buffer, size);
+  if (data == NULL) {
+    RWS_TRUSTED("realloc() freed nothing if it returned NULL");
+    return buffer;
+  }
 
-  *buffer = data;
   *capacity = size;
+  return data;
+}
+
+/* Copy the buffered bytes between consecutive spans. As each chunk is
+   copied, the writer can release that part of the source. */
+RWS_TAKES(out, end) RWS_TAKES(source, end) RWS_REQUIRES(start <= end) RWS_RETURNS(start)
+static uint8_t* copy_buffered(rws_writer* w, uint8_t* out, uint8_t* source, size_t start, size_t end)
+{
+  bool blocks = w->blocks;
+  uint8_t** buffer = blocks ? &w->output : &w->buffer;
+  size_t* capacity = blocks ? &w->output_capacity : &w->capacity;
+  size_t* size = blocks ? &w->output_size : &w->size;
+  while (end > start) {
+    size_t n = end - start < RWS_RELEASE_SIZE ? end - start : RWS_RELEASE_SIZE;
+    RWS_BOUND(end <= RWS_ROOM(source));
+    end -= n;
+    *size = end;
+    memcpy(out + end, source + end, n);
+    if (*capacity - end > w->kept_at_result)
+      w->kept_at_result = *capacity - end;
+    source = release_tail(source, capacity, end);
+    *buffer = source;
+  }
+  return source;
 }
 
 SEXP rws_writer_commit_memory(rws_writer* w)
 {
-  uint8_t** buffer = &w->buffer;
-  size_t* capacity = &w->capacity;
-  size_t* size = &w->size;
-  if (w->blocks) {
+  bool blocks = w->blocks;
+  if (blocks)
     rws_writer_flush(w, 1);
-    buffer = &w->output;
-    capacity = &w->output_capacity;
-    size = &w->output_size;
-  }
 
-  rws_encode_header(*buffer, w);
-  check_result_size(w, *size + RWS_DIGEST_SIZE);
+  uint8_t** buffer = blocks ? &w->output : &w->buffer;
+  size_t* capacity = blocks ? &w->output_capacity : &w->capacity;
+  size_t buffered = blocks ? w->output_size : w->size;
+  uint8_t* data = blocks ? w->output : w->buffer;
+  RWS_BOUND(buffered <= RWS_ROOM(data));
+  if (buffered < RWS_HEADER_SIZE)
+    rws_error("rws: internal error: missing stream header");
+  rws_encode_header(data, w);
+  check_result_size(w, (uint64_t) buffered + RWS_DIGEST_SIZE);
 
   /* All object and string references have been written. Give back their
      table before allocating the result. The pins and the vectors that
      supply borrowed spans stay alive until rws_writer_close(). */
   rws_table_free(&w->table);
-  release_tail(buffer, capacity, *size);
-  size_t stream_size = *size + (size_t) w->borrowed_size;
+  data = release_tail(data, capacity, buffered);
+  *buffer = data;
+  size_t stream_size = buffered + (size_t) w->borrowed_size;
+  RWS_BOUND(stream_size <= R_XLEN_T_MAX - RWS_DIGEST_SIZE);
   w->table_at_result = w->table.capacity;
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
 
@@ -1147,28 +1237,25 @@ SEXP rws_writer_commit_memory(rws_writer* w)
      buffer can be as large as the result, whose memory is only taken as it
      is written to. Copy from the end, where the buffer can let go of what
      has been copied, so that the two never take much more than one. */
-  uint8_t* out = RAW(bytes) + stream_size;
-  size_t spans = w->n_borrowed;
-  while (spans > 0 || *size > 0) {
-    size_t start = spans > 0 ? w->borrowed[spans - 1].offset : 0;
-    if (spans > 0 && start == *size) {
-      const rws_borrowed* span = &w->borrowed[--spans];
-      out -= span->n;
-      memcpy(out, span->data, span->n);
-      continue;
-    }
-
-    size_t n = *size - start < RWS_RELEASE_SIZE ? *size - start : RWS_RELEASE_SIZE;
-    *size -= n;
-    out -= n;
-    memcpy(out, *buffer + *size, n);
-
-    if (*capacity - *size > w->kept_at_result)
-      w->kept_at_result = *capacity - *size;
-    release_tail(buffer, capacity, *size);
+  uint8_t* raw = RAW(bytes);
+  size_t left = (size_t) w->borrowed_size;
+  const rws_borrowed* borrowed = w->borrowed;
+  for (size_t i = w->n_borrowed; i > 0; i--) {
+    RWS_BOUND(buffered <= stream_size && left <= stream_size - buffered);
+    const rws_borrowed* span = &borrowed[i - 1];
+    size_t offset = span->offset;
+    size_t n = span->n;
+    const void* from = span->data;
+    check_span(offset, buffered, n, left);
+    data = copy_buffered(w, raw + left, data, offset, buffered);
+    left -= n;
+    memcpy(raw + offset + left, from, n);
+    buffered = offset;
   }
+  check_spans_done(left);
+  copy_buffered(w, raw, data, 0, buffered);
 
-  uint64_t digest = rws_hash_stream(RAW(bytes), stream_size, RWS_HEADER_SIZE);
+  uint64_t digest = rws_hash_stream(raw, stream_size, RWS_HEADER_SIZE);
   memcpy(RAW(bytes) + stream_size, &digest, sizeof(digest));
   return bytes;
 }
@@ -1360,12 +1447,14 @@ void rws_reader_open_memory(rws_reader* r, const void* data, size_t size)
 void rws_reader_check_memory(rws_reader* r)
 {
   size_t header_size = (size_t) (r->cur - r->data);
-  if ((size_t) (r->end - r->cur) < RWS_DIGEST_SIZE)
+  size_t available = (size_t) (r->end - r->cur);
+  if (available < RWS_DIGEST_SIZE)
     rws_corrupt("unexpected end of input");
 
-  r->end -= RWS_DIGEST_SIZE;
+  const uint8_t* end = r->cur + (available - RWS_DIGEST_SIZE);
   uint64_t digest;
-  memcpy(&digest, r->end, sizeof(digest));
+  memcpy(&digest, end, sizeof(digest));
+  r->end = end;
   if (rws_hash_stream(r->data, (size_t) (r->end - r->data), header_size) != digest)
     rws_corrupt("checksum mismatch");
 }
@@ -1514,7 +1603,7 @@ void rws_reader_close(rws_reader* r)
   free(r->work);
   free(r->codes);
   free(r->translated);
-  free(r->string_pages);
+  free(r->strings.directory);
   free(r->object_bits);
   free(r->unrestored);
   free(r->open_ids);
@@ -1545,7 +1634,9 @@ static void reader_read(rws_reader* r, void* data, size_t n)
 void rws_reader_start_blocks(rws_reader* r)
 {
   /* rws_reader_fill() decodes whole blocks behind what is left of the last one */
+  RWS_BOUND(!r->blocks);
   r->decoded = malloc(RWS_INPUT_BUFFER_SIZE + RWS_BLOCK_SIZE);
+  RWS_GHOST(r->work_room = RWS_BLOCK_SIZE + RWS_PACK_SLACK;)
   r->work = malloc(RWS_BLOCK_SIZE + RWS_PACK_SLACK);
   r->codes = malloc(RWS_BLOCK_SIZE);
   r->decoder = rws_zstd_decoder_create();
@@ -1587,6 +1678,7 @@ bool rws_raw_fill(rws_reader* r, size_t n)
       break;
 
     available += count;
+    RWS_BOUND(available <= RWS_INPUT_BUFFER_SIZE);
   }
   r->raw_end = r->buffer + available;
 
@@ -1611,26 +1703,34 @@ void rws_raw_read(rws_reader* r, uint8_t* data, size_t n)
 RWS_MOVES(r->decoded) static void fill_from_blocks(rws_reader* r, size_t n)
 {
   size_t available = (size_t) (r->end - r->cur);
-  memmove(r->decoded, r->cur, available);
-  r->cur = r->decoded;
-  r->end = r->decoded + available;
+  uint8_t* decoded = r->decoded;
+  memmove(decoded, r->cur, available);
+  r->cur = decoded;
+  r->end = decoded + available;
 
   while (available < n) {
     rws_block b;
     rws_read_block_header(r, &b);
-    rws_read_block_data(r, &b, r->decoded + available);
+    RWS_BOUND(b.filtered_size <= RWS_BLOCK_SIZE);
+    RWS_BOUND(b.size <= RWS_BLOCK_SIZE);
+    rws_read_block_data(r, &b, decoded + available);
 
     available += b.size;
-    r->end = r->decoded + available;
+    RWS_TRUSTED_BOUND(r->cur == decoded, "reading a block leaves 'cur' as it is");
+    r->end = decoded + available;
   }
 }
 
 /* Read 'n' bytes into 'data', given that nothing decoded is left to take them from. */
+RWS_TAKES(data, n) RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 RWS_MOVES(r->decoded) static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 {
   while (n > 0) {
+    RWS_BOUND(RWS_ROOM(data) >= n);
+    RWS_BOUND(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK);
     rws_block b;
     rws_read_block_header(r, &b);
+    RWS_BOUND(b.filtered_size <= RWS_BLOCK_SIZE);
 
     if (b.size <= n) {
       /* a block that lies within what is wanted is decoded where it belongs */
@@ -1685,6 +1785,7 @@ void rws_reader_check_end(rws_reader* r)
 void rws_reader_fill(rws_reader* r, size_t n)
 {
   if (r->blocks) {
+    RWS_BOUND(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK);
     fill_from_blocks(r, n);
     return;
   }
@@ -1716,7 +1817,8 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
     return;
   }
 
-  if (r->file == NULL && !r->blocks)
+  bool blocks = r->blocks;
+  if (r->file == NULL && !blocks)
     rws_corrupt("unexpected end of input");
 
   memcpy(data, r->cur, available);
@@ -1724,7 +1826,8 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
   data = (uint8_t*) data + available;
   n -= available;
 
-  if (r->blocks) {
+  if (blocks) {
+    RWS_BOUND(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK);
     read_from_blocks(r, data, n);
     return;
   }
@@ -1749,12 +1852,13 @@ const void* rws_get_span(rws_reader* r, size_t n)
         if (scratch == NULL)
           rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) n);
 
-        r->scratch = scratch;
         r->scratch_capacity = n;
+        r->scratch = scratch;
       }
 
-      rws_get_bytes(r, r->scratch, n);
-      return r->scratch;
+      uint8_t* span = r->scratch;
+      rws_get_bytes(r, span, n);
+      return span;
     }
 
     rws_reader_fill(r, n);
