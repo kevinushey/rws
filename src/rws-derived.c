@@ -604,17 +604,17 @@ static void predict(const plan* p, const source* key, size_t from, size_t n, dou
       y[i] = combine(y[i], z[i], p->method);
   } else if (p->method == RECYCLED) {
     const rws_recycled* t = p->tables;
-    RWS_GHOST(size_t entries = t->entries;)
-    size_t entry = at / t->step % t->entries;
+    size_t entries = t->entries;
+    size_t entry = at / t->step % entries;
     size_t run = at % t->step;
+    const double* subtract = t->subtract;
+    const double* divide = t->divide;
     for (size_t i = 0; i < n; i++) {
-      RWS_TRUSTED_BOUND(t->entries == entries, "the predictions go to a separate output, leaving the table alone");
       RWS_BOUND(entry < entries);
-      y[i] = recycle(y[i], t->subtract ? t->subtract[entry] : 0, t->divide ? t->divide[entry] : 1);
+      y[i] = recycle(y[i], subtract ? subtract[entry] : 0, divide ? divide[entry] : 1);
       if (++run == t->step) {
         run = 0;
-        RWS_TRUSTED_BOUND(t->entries == entries, "the output just written is separate from the table");
-        if (++entry == t->entries)
+        if (++entry == entries)
           entry = 0;
         RWS_BOUND(entry < entries);
       }
