@@ -64,6 +64,8 @@ pub struct Proof<'a> {
     split: Map<&'a str, &'a str>,
     // Whether the proof at hand is by each way into a block.
     ways: bool,
+    // How often a proof by the ways into a block failed there.
+    missed: Map<&'a str, usize>,
     layers: Vec<Layer<'a>>,
     supposed: Map<&'a str, Facts>,
     multiples: Map<&'a str, Facts>,
@@ -83,6 +85,7 @@ impl<'a> Proof<'a> {
             code,
             split: Map::default(),
             ways: false,
+            missed: Map::default(),
             layers: vec![Layer::default()],
             supposed: Map::default(),
             multiples: Map::default(),

@@ -1,5 +1,9 @@
 //! Split a goal on incoming paths or selected values.
 use super::*;
+
+// The most proofs by the ways into a block that may fail for one block.
+const MISSES: usize = 4;
+
 impl<'a> Proof<'a> {
     pub(super) fn by_cases(
         &mut self,
@@ -110,9 +114,18 @@ impl<'a> Proof<'a> {
         }
         // A failed attempt takes no work from what is tried after it.
         let work = self.work;
+        // Nor is it made again and again for a block where it fails:
+        // most of what is asked there is asked of the same ways.
+        let inner = self.ways;
+        if !inner && self.missed.get(block).is_some_and(|n| *n >= MISSES) {
+            return false;
+        }
         let answer = self.by_ways(asked, facts, about, block, depth);
         if !answer {
             self.work = work;
+            if !inner {
+                *self.missed.entry(block).or_default() += 1;
+            }
         }
         answer
     }
