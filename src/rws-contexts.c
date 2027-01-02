@@ -2548,18 +2548,41 @@ static bool worth_trying(rws_writer* w, size_t n)
 /* From this many rows on, a sample is looked at before all of them are. */
 #define LOOK_FIRST_ROWS (4 * (size_t) SAMPLE_ROWS)
 
+/* The first occurrences use scratch space that can have held row
+   numbers of a longer column. Check the prefix in use. */
+RWS_TAKES(values, count * width) RWS_TAKES(data, n * width)
+RWS_TAKES(rows, count) RWS_CHECKS_RANGE(rows, 0, n)
+static void gather_firsts(uint8_t* values, const uint8_t* data, const uint32_t* rows, size_t count,
+                          unsigned width, size_t n)
+{
+  bool valid = true;
+  for (size_t i = 0; i < count; i++) {
+    valid &= rows[i] < n;
+    RWS_CHECKED_AT(rows, i, valid);
+  }
+  if (RWS_UNLIKELY(!valid))
+    rws_error("rws: internal error: context row outside its column");
+  rws_gather(values, data, rows, count, width RWS_GHOST(, n));
+}
+
 /* Whether a sample has as many rows with a value seen before as to expect
    that number_column() gets to the end. A column that it does leaves a
    quarter of its rows to such values. So there are as many pairs of equal
    rows at least, and a sample of 'm' rows has m * m / 4n of them or more,
    wherever they are. This asks for half of that. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(n >= LOOK_FIRST_ROWS)
 static bool likely_repeats(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width)
 {
+  /* Copy the runs of sample_rows() directly. Only the values are
+     needed here. */
   size_t m = SAMPLE_ROWS;
-  h->sample.data = grow(h->sample.data, &h->sample.room, m, sizeof(uint32_t));
-  sample_rows(h->sample.data, n, m);
+  size_t run = m / SAMPLE_RUNS;
   uint8_t* values = rws_writer_scratch(w, m * width);
-  rws_gather(values, data, h->sample.data, m, width RWS_GHOST(, n));
+  for (size_t r = 0; r < SAMPLE_RUNS; r++) {
+    size_t length = r + 1 < SAMPLE_RUNS ? run : m - r * run;
+    size_t start = (n - length) * r / (SAMPLE_RUNS - 1);
+    memcpy(values + r * run * width, data + start * width, length * width);
+  }
   size_t repeats = m - number_values(NULL, h, values, m, width, m);
   return (uint64_t) repeats * 8 * n >= (uint64_t) m * m;
 }
@@ -2569,6 +2592,7 @@ static bool likely_repeats(rws_writer* w, rws_contexts* h, const uint8_t* data, 
  * 'data' or what 'transform' makes of it. Returns the size, if it is
  * under 'ceiling' with the margin, or SIZE_MAX.
  */
+RWS_TAKES(data, n * width) RWS_TAKES(numbers, n * width)
 static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, const uint8_t* numbers, size_t n,
                            unsigned width, size_t* literal, size_t ceiling, unsigned transform, unsigned key)
 {
@@ -2607,7 +2631,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   /* the distinct values as they would be written, which can leave no room
      for the coded numbers */
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
-  rws_gather(values, numbers, h->firsts, p->distinct, width RWS_GHOST(, n));
+  gather_firsts(values, numbers, h->firsts, p->distinct, width, n);
   rws_prediction saved = rws_suspend_prediction(w);
   size_t dictionary = rws_keep_blocks(w, &w->coded_values[transform != VALUES], values, p->distinct * width, width);
   w->prediction = saved;
@@ -3097,6 +3121,8 @@ RWS_SWAPS(h->out, h->kept_out) RWS_SWAPS(h->firsts, h->kept_firsts) static void 
  * its plan in h->chosen, and sets '*stepped' if that trial was made: it
  * takes the arrays of trim_steps(), and its plan is written from them.
  */
+RWS_TAKES(data, n * (kind == RWS_VALUE(RWS_INT) ? 4 : 8)) RWS_TAKES(stepped, 1)
+RWS_REQUIRES(n <= RWS_CONTEXT_MAX_ROWS)
 static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, uint8_t kind,
                              size_t* literal, size_t best, bool* stepped)
 {
@@ -3258,12 +3284,13 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
 
   size_t bytes = p->distinct * width;
   uint8_t* values = rws_writer_scratch(w, bytes);
-  rws_gather(
+  gather_firsts(
     values,
     p->transform != VALUES ? h->transformed : data,
     h->firsts,
     p->distinct,
-    width RWS_GHOST(, p->rows)
+    width,
+    p->rows
   );
   rws_prediction saved = rws_suspend_prediction(w);
   rws_write_kept(w, &w->coded_values[p->transform != VALUES], values, bytes, width);

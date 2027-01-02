@@ -1924,6 +1924,7 @@ void rws_loose_tried(rws_writer* w);
 /* The size of a column of a table coded from its contexts if that is
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
+RWS_TAKES(data, n * width)
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
 /* How much of the size that it returned is its margin, and not in the file. */
 size_t rws_planned_margin(const rws_writer* w);
