@@ -75,11 +75,6 @@ static bool band(
           t->key->bytes == t->key->rows * sizeof(SEXP),
         "read_term() and the writer name a row of a whole string key"
       );
-      RWS_TRUSTED_BOUND(
-        t->kind == STRING ? first + count <= t->key->rows :
-          first + count <= h->map.index_room && h->map.source_rows == t->key->rows,
-        "the key or the map has the length of the prediction, and a selected key matches the map"
-      );
       const SEXP* strings = (const SEXP*) t->key->data;
       for (size_t i = 0; i < count; i++) {
         RWS_TRUSTED_BOUND(

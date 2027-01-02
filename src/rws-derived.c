@@ -589,7 +589,6 @@ static void predict(const plan* p, const source* key, size_t from, size_t n, dou
     for (size_t i = 0; i < n; i++) {
       RWS_TRUSTED_BOUND(RWS_ROOM(s) >= sizeof(segment), "the last segment ends at the count, past this row");
       if (from + i == s->end) {
-        RWS_TRUSTED_BOUND(s + 1 < p->pieces + RWS_DERIVED_SEGMENTS, "the final segment ends after this row");
         s++;
       }
       y[i] = affine(y[i], s);
@@ -606,7 +605,6 @@ static void predict(const plan* p, const source* key, size_t from, size_t n, dou
   } else if (p->method == RECYCLED) {
     const rws_recycled* t = p->tables;
     RWS_GHOST(size_t entries = t->entries;)
-    RWS_TRUSTED_BOUND(entries > 0, "a recycled block must have a nonempty table");
     size_t entry = at / t->step % t->entries;
     size_t run = at % t->step;
     for (size_t i = 0; i < n; i++) {
