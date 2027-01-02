@@ -2,14 +2,31 @@
 //! only facts from dominating blocks hold on every incoming path.
 use super::*;
 
-pub(super) fn cross(a: &Ways, b: &Ways) -> Ways {
-    let mut result = Vec::new();
-    for x in a {
-        for y in b {
-            result.push(x.iter().chain(y).cloned().collect());
+// Count each alternative and each row in it. Even an empty alternative
+// takes space, and a single alternative can double in length at each `and`.
+const EXPANSION: usize = 4096;
+
+// One unconstrained alternative covers every path. Keeping just the first
+// few alternatives could prove a reachable block impossible. Apply the limit
+// while expanding, before caching the result or calling the solver.
+fn collect_ways(ways: impl Iterator<Item = Rows>) -> Ways {
+    let mut room = EXPANSION;
+    let mut result = vec![];
+    for way in ways {
+        if way.len() >= room {
+            return vec![vec![]];
         }
+        room -= 1 + way.len();
+        result.push(way);
     }
     result
+}
+
+pub(super) fn cross(a: &Ways, b: &Ways) -> Ways {
+    collect_ways(
+        a.iter()
+            .flat_map(|x| b.iter().map(move |y| x.iter().chain(y).cloned().collect())),
+    )
 }
 
 // The register that an atom is about, where it is none itself.
@@ -118,24 +135,23 @@ impl<'a> Proof<'a> {
                 "select" if p[1] == "true" => Some((false, p[0], p[2])),
                 "and" | "or" if ins.flags.is_empty() => Some((ins.op == "and", p[0], p[1])),
                 "select" => {
-                    let mut yes = cross(
+                    let yes = cross(
                         &self.condition(p[0], true, depth),
                         &self.condition(p[1], truth, depth),
                     );
-                    yes.extend(cross(
+                    let no = cross(
                         &self.condition(p[0], false, depth),
                         &self.condition(p[2], truth, depth),
-                    ));
-                    return yes;
+                    );
+                    return collect_ways(yes.into_iter().chain(no));
                 }
                 "xor" if p[1] == "true" => return self.condition(p[0], !truth, depth),
                 "phi" if !c.loops.contains_key(c.home[r]) && depth <= DEPTH => {
                     let home = c.home[r];
-                    let mut out = vec![];
-                    for (value, before) in ins.incoming() {
-                        if !c.above.contains_key(before) {
-                            continue;
-                        }
+                    let incoming = ins
+                        .incoming()
+                        .filter(|&(_, before)| c.above.contains_key(before));
+                    return collect_ways(incoming.flat_map(|(value, before)| {
                         let facts = self.since(Some(c.above[home]), before, depth + 1);
                         let more = self.settled(facts);
                         let here: Rows = more
@@ -144,29 +160,27 @@ impl<'a> Proof<'a> {
                             .flatten()
                             .flatten()
                             .collect();
-                        let mut ways = cross(
+                        let ways = cross(
                             &self.condition(value, truth, depth + 1),
                             &self.edge(before, home, depth + 1),
                         );
-                        for way in &mut ways {
+                        ways.into_iter().map(move |mut way| {
                             way.extend_from_slice(&here);
-                        }
-                        out.extend(ways);
-                    }
-                    return out;
+                            way
+                        })
+                    }));
                 }
                 _ => None,
             };
             if let Some((and, a, b)) = both {
-                let (mut one, other) = (
+                let (one, other) = (
                     self.condition(a, truth, depth),
                     self.condition(b, truth, depth),
                 );
                 if and == truth {
                     return cross(&one, &other);
                 }
-                one.extend(other);
-                return one;
+                return collect_ways(one.into_iter().chain(other));
             }
         }
         if ins.op != "icmp" {
@@ -205,8 +219,7 @@ impl<'a> Proof<'a> {
                 (false, self.value(select.args[2], bits, depth)),
             ];
             if arms.iter().any(|(_, v)| v.value().is_some()) {
-                let mut out = vec![];
-                for (taken, v) in arms {
+                return collect_ways(arms.into_iter().flat_map(|(taken, v)| {
                     let same = v.value().map(|n| n == k);
                     let rows: Ways = match (same, test) {
                         (Some(same), _) if same == (test == "eq") => vec![vec![]],
@@ -219,9 +232,8 @@ impl<'a> Proof<'a> {
                             vec![vec![compare("ult", &v, &y)], vec![compare("ugt", &v, &y)]]
                         }
                     };
-                    out.extend(cross(&self.condition(select.args[0], taken, depth), &rows));
-                }
-                return out;
+                    cross(&self.condition(select.args[0], taken, depth), &rows)
+                }));
             }
         }
         // A rotated unsigned comparison tests one interval. For
@@ -366,13 +378,11 @@ impl<'a> Proof<'a> {
                 cases,
             } => {
                 let x = self.value(value, *bits, depth);
-                let mut ways = vec![];
-                for (n, to) in cases {
-                    if *to == other {
-                        let v = Poly::constant(n.clone());
-                        ways.extend(self.equals(value, &x, &v, depth));
-                    }
-                }
+                let matching = cases.iter().filter(|(_, to)| *to == other);
+                let mut ways =
+                    collect_ways(matching.flat_map(|(n, _)| {
+                        self.equals(value, &x, &Poly::constant(n.clone()), depth)
+                    }));
                 if other != *default {
                     return ways;
                 }
@@ -565,5 +575,35 @@ impl<'a> Proof<'a> {
             open = left;
         }
         certain.into_iter().map(|v| vec![v]).chain(open).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_branch_product() {
+        // Each comparison gives two ways. Only the last of the 65,536
+        // combinations is possible, since x is unsigned.
+        let body = include_str!("../../tests/fixtures/branch-product.ll");
+        let code = Code::new(body, "entry");
+        let mut proof = Proof::new(&code);
+        let ways = proof.condition("%e", true, 0);
+        assert_eq!(ways.len(), 1);
+        assert!(ways[0].is_empty());
+        assert!(!proof.never("fail"));
+    }
+
+    #[test]
+    fn expansion_counts_both_alternatives_and_rows() {
+        let empty = vec![Rows::new()];
+        let many = vec![Rows::new(); EXPANSION];
+        assert_eq!(cross(&many, &empty).len(), EXPANSION);
+        assert_eq!(cross(&many, &vec![Rows::new(); 2]), empty);
+
+        let wide = vec![vec![num(1); EXPANSION / 2]];
+        assert_eq!(cross(&wide, &wide), empty);
+        assert!(cross(&wide, &vec![]).is_empty());
     }
 }

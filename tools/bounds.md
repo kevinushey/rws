@@ -27,7 +27,10 @@ package build and CI.
 - `--quick` stops after clang. Otherwise the Rust prover takes up the
   remaining checks, with up to 30 seconds per function. Use `--seconds`
   to change the limit or `--seconds inf` to remove it. Checks that time
-  runs out on count as unproved.
+  runs out on count as unproved. Even with `--seconds inf`, the prover
+  limits how many paths and constraints it expands for a branch. If the
+  expansion is too large, it uses no constraints from that choice. Other
+  facts can still prove the check.
 - `--from` takes function names separated by commas and reports only
   the checks of functions that those can come to. A function counts as
   called by whatever names it, in its code or in a table, so that one
