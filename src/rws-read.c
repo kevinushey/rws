@@ -1778,11 +1778,7 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
   if (repeat)
     start_digits(&table, (size_t) n);
 
-  const uint8_t* data = DATAPTR_RO(numbers);
-  RWS_TRUSTED_BOUND(
-    RWS_ROOM(data) >= (size_t) n * 4 + (size_t) n * 4 * real,
-    "read_atomic() gave a vector of n doubles or integers according to the kind"
-  );
+  const uint8_t* data = real ? (const uint8_t*) REAL(numbers) : (const uint8_t*) INTEGER(numbers);
   for (R_xlen_t i = 0; i < n; i++) {
     r->unpolled += shape.prefix + RWS_DIGITS_MAX + shape.suffix;
     rws_reader_poll(r);
@@ -2732,8 +2728,9 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
 static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
 {
   SEXP cells = VECTOR_ELT(staged, 1);
-  R_xlen_t capacity = XLENGTH(cells);
-  RWS_GHOST(R_xlen_t room = capacity;)
+  SEXP vector = VECTOR_ELT(staged, 3);
+  R_xlen_t capacity = XLENGTH(vector);
+  Rbyte* held = RAW(vector);
   RWS_TRUSTED_BOUND(
     capacity > 0 && i >= 0 && i <= capacity,
     "read_bindings() starts a nonempty workspace with room for the first binding and stages consecutive indices"
@@ -2748,11 +2745,9 @@ static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP
 
     SEXP grown_flags = Rf_allocVector(RAWSXP, 2 * capacity);
     Rbyte* dest = RAW(grown_flags);
-    const Rbyte* old = RAW(VECTOR_ELT(staged, 3));
-    RWS_TRUSTED_BOUND(RWS_ROOM(old) >= (size_t) capacity, "the cells and flags start equally long and grow together");
-    memcpy(dest, old, (size_t) capacity);
+    memcpy(dest, held, (size_t) capacity);
     SET_VECTOR_ELT(staged, 3, grown_flags);
-    RWS_GHOST(room = XLENGTH(grown_flags);)
+    held = dest;
   }
 
   unsigned type = flags & RWS_BINDING_TYPE_MASK;
@@ -2761,8 +2756,6 @@ static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP
   SEXP cell = Rf_cons(x, parts);
   SET_TAG(cell, sym);
   SET_VECTOR_ELT(cells, i, cell);
-  Rbyte* held = RAW(VECTOR_ELT(staged, 3));
-  RWS_TRUSTED_BOUND(RWS_ROOM(held) >= (size_t) room, "the cells and flags start equally long and grow together");
   held[i] = flags;
 }
 
