@@ -111,7 +111,7 @@ static unsigned count_bits(uint64_t x)
    'found' for keep_mask(). */
 RWS_TAKES(
   data,
-  kind < RWS_VALUE(RWS_LGL) || kind > RWS_VALUE(RWS_REAL) ? 0 : kind == RWS_VALUE(RWS_REAL) ? n * 8 : n * 4
+  (kind == RWS_VALUE(RWS_LGL) || kind == RWS_VALUE(RWS_INT) ? 4 * n : 0) + (kind == RWS_VALUE(RWS_REAL) ? 8 * n : 0)
 )
 static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t kind)
 {
@@ -328,6 +328,7 @@ size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
 }
 
 /* Expand backwards in place until the untouched dense prefix remains. */
+RWS_TAKES(data, m->rows * width) RWS_REQUIRES(width == 4 || width == 8)
 static inline void expand_width(uint8_t* data, const rws_mask* m, unsigned width)
 {
   uint64_t na = missing_pattern(width);
@@ -336,13 +337,17 @@ static inline void expand_width(uint8_t* data, const rws_mask* m, unsigned width
     uint8_t* p = data + (i - 1) * width;
     if (omitted(m, i - 1))
       memcpy(p, &na, width);
-    else
+    else {
+      RWS_TRUSTED_BOUND(remaining > 0, "dense counts the rows not omitted, and this one has yet to be expanded");
       memcpy(p, data + --remaining * width, width);
+    }
   }
 }
 
-void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width)
+void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width RWS_GHOST(, size_t n))
 {
+  RWS_TRUSTED_BOUND(m->rows == n, "rws_mask_shape() returned the rows of this slot as the length");
+  RWS_TRUSTED_BOUND(m->dense <= m->rows, "find_mask() counts at most one missing bit per row");
   rws_get_bytes(r, data, m->dense * width);
   if (width == 4)
     expand_width(data, m, 4);

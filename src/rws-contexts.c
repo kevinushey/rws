@@ -57,7 +57,8 @@
 # include <emmintrin.h>
 #endif
 
-#if defined(__GNUC__) || defined(__clang__)
+/* Let the checker verify each helper's contract once across modes and levels. */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(RWS_CHECK_BOUNDS)
 # define ALWAYS_INLINE inline __attribute__((always_inline))
 #else
 # define ALWAYS_INLINE inline
@@ -71,7 +72,8 @@
 typedef struct context_key {
   const uint32_t* ids RWS_POINTS_INTO(copy); /* NULL while they are still to be folded from 'lent' */
   uint32_t* copy RWS_OWNED RWS_HAS(rows); /* the ids that the history owns, or NULL */
-  const void* lent;    /* the vector's elements, or NULL once nothing reads them */
+  RWS_GHOST(bool real;)
+  const void* lent RWS_HAS(rows * (real ? 8 : 4)); /* the vector's elements, or NULL once nothing reads them */
   size_t rows RWS_AT_MOST(RWS_CONTEXT_MAX_ROWS);
   unsigned lender;     /* reader only: as in rws_source */
 } context_key;
@@ -362,8 +364,10 @@ static context_key* push_key(rws_histories* histories, size_t rows)
 {
   rws_contexts* h = contexts_of(histories);
   size_t bytes = rows * sizeof(uint32_t);
-  while (h->kept >= RWS_CONTEXT_KEYS || h->used + bytes > RWS_CONTEXT_BUDGET)
+  while (h->kept >= RWS_CONTEXT_KEYS || h->used + bytes > RWS_CONTEXT_BUDGET) {
+    RWS_TRUSTED_BOUND(h->used <= (size_t) h->kept * RWS_CONTEXT_BUDGET, "'used' is the sum of the kept keys' sizes");
     drop_oldest(histories, h);
+  }
 
   unsigned kept = h->kept;
   memmove(h->keys + 1, h->keys, kept * sizeof(context_key));
@@ -374,7 +378,7 @@ static context_key* push_key(rws_histories* histories, size_t rows)
 }
 
 /* The ids of a key for the history to own, still to be filled in. */
-RWS_RETURNS(key->rows)
+RWS_RETURNS(key->rows) RWS_PRESERVES(key, rows)
 static uint32_t* own_ids(context_key* key)
 {
   uint32_t* ids = rws_own_copy(key->rows * sizeof(uint32_t));
@@ -383,6 +387,7 @@ static uint32_t* own_ids(context_key* key)
   return ids;
 }
 
+RWS_REQUIRES(i < RWS_CONTEXT_MAX_ROWS) RWS_TAKES(doubles, 8 * (i + 1))
 static inline uint32_t fold(const void* doubles, size_t i)
 {
   uint64_t bits;
@@ -391,10 +396,12 @@ static inline uint32_t fold(const void* doubles, size_t i)
 }
 
 /* Have the history own the ids of a key that is a vector's elements. */
+RWS_PRESERVES(key, rows)
 static void keep_ids(rws_histories* histories, context_key* key)
 {
   const void* lent = key->lent;
   if (key->ids == NULL) {
+    RWS_TRUSTED_BOUND(key->real, "only a key of doubles has ids left to fold");
     uint32_t* ids = own_ids(key);
     for (size_t i = 0; i < key->rows; i++)
       ids[i] = fold(lent, i);
@@ -432,6 +439,14 @@ static bool key_rows(size_t n)
  * until rws_snapshot_contexts(). A reader supplies 'vector' to hold
  * while the key points into it.
  */
+RWS_CONSTANT(RWS_REAL)
+RWS_CONSTANT(RWS_INT)
+RWS_CONSTANT(RWS_LGL)
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
+RWS_TAKES(
+  data,
+  n * (4 * (kind == RWS_VALUE(RWS_LGL) || kind == RWS_VALUE(RWS_INT)) + 8 * (kind == RWS_VALUE(RWS_REAL)))
+)
 void rws_remember_context(
   rws_histories* histories,
   uint8_t kind,
@@ -444,6 +459,7 @@ void rws_remember_context(
     return;
 
   context_key* key = push_key(histories, n);
+  RWS_GHOST(key->real = kind == RWS_REAL;)
   key->lent = data;
   if (kind != RWS_REAL)
     key->ids = data;
@@ -482,6 +498,7 @@ unsigned rws_context_lender(const rws_contexts* h, unsigned i, const void** data
 /* The indices of an ordinary string dictionary, 'count' from 'start' of
    'n'. The first piece makes the key. */
 RWS_TAKES(indices, count * 4) RWS_REQUIRES(start + count <= n)
+RWS_REQUIRES(n <= R_XLEN_T_MAX) RWS_RETURNS(n * 4)
 void* rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count)
 {
   if (!histories->context_keys || !key_rows(n))
@@ -621,15 +638,18 @@ static size_t tree_size(uint32_t room)
   return size;
 }
 
-/* Count one more of entry 'at': one more before each entry after it. */
-RWS_TAKES(node, NODE) RWS_REQUIRES(at < NODE)
-static ALWAYS_INLINE void node_add(uint32_t* node, uint32_t at)
+/* Count 'index' once more before each later entry of its node. */
+RWS_TAKES(tree, nodes * NODE) RWS_REQUIRES(index / NODE < nodes)
+static ALWAYS_INLINE void node_add(uint32_t* tree, uint32_t index RWS_GHOST(, size_t nodes))
 {
+  uint32_t* node = tree + index / NODE * NODE;
+  uint32_t at = index % NODE;
   static const uint32_t after[2 * NODE] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
   };
-  const uint32_t* more = after + NODE - 1 - at;
+  const uint32_t* mask = after;
+  const uint32_t* more = mask + NODE - 1 - at;
 #if defined(__aarch64__)
   for (unsigned j = 0; j < NODE; j += 4)
     vst1q_u32(node + j, vaddq_u32(vld1q_u32(node + j), vld1q_u32(more + j)));
@@ -671,37 +691,61 @@ static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 #endif
 }
 
+/* tree_size() sums the rounded lengths of exactly the levels each
+   traversal walks, and grow() reserves that sum before start_tree(). */
+#define TREE_LEVEL() \
+  RWS_TRUSTED_BOUND(RWS_ROOM(tree) / sizeof(*tree) >= level_size(room, shift), \
+                    "each preceding level advanced by its own term of tree_size()")
+
 /* Each number counted once. The sums are added up because MSVC 19.51 and
    19.52 get 'j << shift' and 'j * step' wrong in the last entry of a node,
    which they make 15 << 15 at any shift. The test of a coded column in
    tests/embed fails if they do. */
+RWS_TAKES(tree, size) RWS_REQUIRES(size % NODE == 0)
+static ALWAYS_INLINE void start_level(uint32_t* tree, size_t size, uint32_t step)
+{
+  for (size_t i = 0; i < size; i += NODE) {
+    uint32_t sum = 0;
+    for (uint32_t j = 0; j < NODE; j++) {
+      tree[i + j] = sum;
+      sum += step;
+    }
+  }
+}
+
 static void start_tree(uint32_t* tree, uint32_t room)
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    TREE_LEVEL();
     size_t size = level_size(room, shift);
     uint32_t step = UINT32_C(1) << shift;
-    for (size_t i = 0; i < size; i += NODE) {
-      uint32_t sum = 0;
-      for (uint32_t j = 0; j < NODE; j++) {
-        tree[i + j] = sum;
-        sum += step;
-      }
-    }
+    start_level(tree, size, step);
     if (shift == 0)
       return;
     tree += size;
   }
 }
 
-static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at)
+RWS_TAKES(tree, capacity) RWS_REQUIRES(at < room)
+static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at RWS_GHOST(, size_t capacity))
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
     uint32_t index = at >> shift;
-    node_add(tree + index / NODE * NODE, index % NODE);
+    TREE_LEVEL();
+    node_add(tree, index RWS_GHOST(, level_size(room, shift) / NODE));
     if (shift == 0)
       return;
     tree += level_size(room, shift);
   }
+}
+
+RWS_TAKES(tree, nodes * NODE) RWS_REQUIRES(index / NODE < nodes)
+static ALWAYS_INLINE void node_add_many(uint32_t* tree, uint32_t index, uint32_t n RWS_GHOST(, size_t nodes))
+{
+  uint32_t* node = tree + index / NODE * NODE;
+  uint32_t at = index % NODE;
+  for (uint32_t j = at + 1; j < NODE; j++)
+    node[j] += n;
 }
 
 /* 'n' more of 'at'. */
@@ -709,13 +753,19 @@ static void tree_add_many(uint32_t* tree, uint32_t room, uint32_t at, uint32_t n
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
     uint32_t index = at >> shift;
-    uint32_t* node = tree + index / NODE * NODE;
-    for (uint32_t j = index % NODE + 1; j < NODE; j++)
-      node[j] += n;
+    RWS_BOUND(at < room);
+    TREE_LEVEL();
+    node_add_many(tree, index, n RWS_GHOST(, level_size(room, shift) / NODE));
     if (shift == 0)
       return;
     tree += level_size(room, shift);
   }
+}
+
+RWS_TAKES(node, nodes * NODE) RWS_REQUIRES(j / NODE < nodes)
+static ALWAYS_INLINE uint32_t node_before(const uint32_t* node, uint32_t j RWS_GHOST(, size_t nodes))
+{
+  return node[j];
 }
 
 /* What the counts of the numbers before 'at' add up to. */
@@ -723,7 +773,10 @@ static ALWAYS_INLINE uint64_t tree_before(const uint32_t* tree, uint32_t room, u
 {
   uint64_t sum = 0;
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    sum += tree[at >> shift];
+    uint32_t index = at >> shift;
+    RWS_BOUND(at < room);
+    TREE_LEVEL();
+    sum += node_before(tree, index RWS_GHOST(, level_size(room, shift) / NODE));
     if (shift == 0)
       return sum;
     tree += level_size(room, shift);
@@ -737,9 +790,15 @@ static ALWAYS_INLINE uint32_t tree_find(const uint32_t* tree, uint32_t room, uin
   uint32_t at = 0;
   uint32_t left = (uint32_t) q;
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    TREE_LEVEL();
+    RWS_TRUSTED_BOUND(
+      at <= (room - 1) >> shift >> NODE_SHIFT,
+      "the count sought was below the total for the used numbers, before the padding of each level"
+    );
     const uint32_t* node = tree + (size_t) at * NODE;
     uint32_t j = node_find(node, left);
-    left -= node[j];
+    RWS_TRUSTED_BOUND(j < NODE, "node_find() counts between one and NODE entries since the first sum is zero");
+    left -= node_before(node, j RWS_GHOST(, 1));
     at = at * NODE + j;
     if (shift == 0)
       break;
@@ -749,8 +808,11 @@ static ALWAYS_INLINE uint32_t tree_find(const uint32_t* tree, uint32_t room, uin
   return at;
 }
 
+#undef TREE_LEVEL
+
 /* ---- the model ---- */
 
+RWS_ENSURES(h->plain_room > alphabet)
 static void empty_model(rws_contexts* h, uint32_t alphabet)
 {
   h->n_contexts = 0;
@@ -809,6 +871,8 @@ static uint64_t member_key(const rws_contexts* h, const context* c, uint32_t sym
 }
 
 /* Where 'c' has 'symbol', or c->kinds if it has not seen it. */
+RWS_REQUIRES(c->at + c->kinds <= h->entries_room)
+RWS_STEADY(c) RWS_PRESERVES(h, n_entries) RWS_PRESERVES(c, tree) RWS_RETURNS_AT_MOST(c->kinds)
 static uint32_t position(rws_contexts* h, const context* c, uint32_t symbol)
 {
   const entry* e = h->entries + c->at;
@@ -820,10 +884,12 @@ static uint32_t position(rws_contexts* h, const context* c, uint32_t symbol)
   }
 
   uint32_t* at = find(&h->members, member_key(h, c, symbol), false, NULL);
+  RWS_TRUSTED_BOUND(at == NULL || *at < c->kinds, "members stores the position of an entry of this context");
   return at ? *at : c->kinds;
 }
 
 /* What the counts before entry 'j' of 'c' add up to. */
+RWS_REQUIRES(c->at + c->kinds <= h->entries_room && j < c->kinds && c->kinds <= c->room)
 static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
 {
   if (c->tree)
@@ -838,10 +904,15 @@ static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
 
 /* The entry of 'c' whose counts cover 'q', which is below c->n, and in
    '*start' the sum of those before it. */
+RWS_REQUIRES(c->at + c->kinds <= h->entries_room && c->kinds > 0)
+RWS_ENSURES(result < c->kinds)
 static uint32_t covering(const rws_contexts* h, const context* c, uint64_t q, uint64_t* start)
 {
-  if (c->tree)
-    return tree_find(h->trees + c->tree - 1, c->room, q, start);
+  if (c->tree) {
+    uint32_t found = tree_find(h->trees + c->tree - 1, c->room, q, start);
+    RWS_TRUSTED_BOUND(found < c->kinds, "q is below the total over the first c->kinds entries of the tree");
+    return found;
+  }
 
   uint64_t sum = 0;
   uint32_t j = 0;
@@ -854,14 +925,21 @@ static uint32_t covering(const rws_contexts* h, const context* c, uint64_t q, ui
 
 /* Give 'c' room for another entry. Past SMALL, with 'members', it finds
    its numbers by h->members, and with 'trees', sums its counts with a tree. */
+RWS_REQUIRES(c->kinds <= c->room && c->room <= UINT32_MAX / 2)
+RWS_REQUIRES(c->at + c->room <= h->n_entries && h->n_entries <= h->entries_room)
+RWS_REQUIRES(h->n_entries <= UINT32_MAX)
+RWS_PRESERVES(c, kinds)
+RWS_ENSURES(c->kinds < c->room && c->at + c->room <= h->entries_room)
 static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bool trees)
 {
   if (c->kinds < c->room)
     return;
 
+  uint32_t kinds = c->kinds;
   uint32_t room = c->room ? 2 * c->room : 2;
   h->entries = grow(h->entries, &h->entries_room, h->n_entries + room, sizeof(entry));
   memcpy(h->entries + h->n_entries, h->entries + c->at, c->kinds * sizeof(entry));
+  RWS_TRUSTED_BOUND(c->kinds == kinds, "the array of entries is separate from the contexts");
   c->at = (uint32_t) h->n_entries;
   c->room = room;
   h->n_entries += room;
@@ -870,11 +948,15 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
 
   const entry* e = h->entries + c->at;
   if (members && room / 2 <= SMALL) {
-    for (uint32_t j = 0; j < c->kinds; j++) {
+    for (uint32_t j = 0; j < kinds; j++) {
       bool inserted;
       *find(&h->members, member_key(h, c, e[j].symbol), true, &inserted) = j;
     }
   }
+  RWS_TRUSTED_BOUND(
+    c->kinds == kinds && c->room == room && (size_t) c->at + room == h->n_entries,
+    "adding a member to the lookup table leaves the context alone"
+  );
   if (!trees)
     return;
 
@@ -890,6 +972,9 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
 }
 
 /* One more of entry 'j' of 'c', which is c->kinds for a number it has not seen. */
+RWS_REQUIRES(c->kinds <= c->room && c->room <= UINT32_MAX / 2 && j <= c->kinds)
+RWS_REQUIRES(c->at + c->room <= h->n_entries && h->n_entries <= h->entries_room)
+RWS_REQUIRES(h->n_entries <= UINT32_MAX && c->tree <= h->trees_room)
 static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_t symbol, bool members, bool trees)
 {
   if (j == c->kinds) {
@@ -907,7 +992,7 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
   h->entries[c->at + j].count++;
   c->n++;
   if (c->tree)
-    tree_add(h->trees + c->tree - 1, c->room, j);
+    tree_add(h->trees + c->tree - 1, c->room, j RWS_GHOST(, h->trees_room - (c->tree - 1)));
 }
 
 /* ---- the range coder ---- */
@@ -998,10 +1083,13 @@ static uint8_t take(coder* c)
 
 /* One more in the bytes written. The number is below one with as many
    digits, so that a byte with room for the carry is always there. */
+RWS_REQUIRES(h->out_size <= h->out_room)
 static RWS_NOINLINE void carry(rws_contexts* h)
 {
   size_t i = h->out_size;
-  while (++h->out[--i] == 0) {}
+  do {
+    RWS_TRUSTED_BOUND(i > 0, "the prefix has room for the carry within its digits");
+  } while (++h->out[--i] == 0);
 }
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -1011,6 +1099,8 @@ static RWS_NOINLINE void carry(rws_contexts* h)
 /* Add digits until 'range' has no room for another. A number can take none
    of them, one or more, whatever those before it took: a loop would have the
    processor guess wrong for many rows. */
+RWS_CONSTANT(ENCODE)
+RWS_REQUIRES(mode != RWS_VALUE(ENCODE) || h->out_size <= h->out_room)
 static ALWAYS_INLINE void add_digits(rws_contexts* h, coder* c, int mode)
 {
 #ifdef SHIFTS_AT_ONCE
@@ -1021,7 +1111,9 @@ static ALWAYS_INLINE void add_digits(rws_contexts* h, coder* c, int mode)
       h->out = grow(h->out, &h->out_room, h->out_size + sizeof(next), 1);
     next = __builtin_bswap64(c->low);
     memcpy(h->out + h->out_size, &next, sizeof(next));
+    RWS_BOUND(digits < sizeof(next));
     h->out_size += digits;
+    RWS_BOUND(h->out_size <= h->out_room);
     c->low <<= 8 * digits;
     c->range <<= 8 * digits;
     return;
@@ -1057,6 +1149,7 @@ static ALWAYS_INLINE void narrow_by(rws_contexts* h, coder* c, int mode, uint64_
   uint64_t below = start * unit;
   c->range = size * unit;
   if (mode == ENCODE) {
+    RWS_TRUSTED_BOUND(h->out_size <= h->out_room, "encode() starts with zero bytes and only add_digits() appends");
     c->low += below;
     if (c->low < below)
       carry(h);
@@ -1149,7 +1242,9 @@ static ALWAYS_INLINE void find_ahead(rws_contexts* h, const coding* k, size_t fi
     RWS_BOUND(RWS_ROOM(ahead[r]) >= sizeof(ahead[r]));
     uint64_t hash = ROOT_HASH;
     for (unsigned j = 0; j < fixed; j++) {
-      hash = extend(hash, UINT64_C(1) << 32 | k->ids[j][first + r]);
+      const uint32_t* ids = k->ids[j];
+      RWS_TRUSTED_BOUND(RWS_ROOM(ids) / 4 >= n, "each context key has the column's number of rows");
+      hash = extend(hash, UINT64_C(1) << 32 | ids[first + r]);
       ahead[r][j] = context_for(h, hash);
     }
     hashes[r] = hash;
@@ -1172,6 +1267,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
   bool members = mode != DECODE || k->all_levels;
   uint32_t alphabet = k->alphabet;
   empty_model(h, alphabet);
+  uint32_t* plain = h->plain;
   uint64_t weight = k->weight;
   unsigned shift = weight == 1 ? 0 : weight == 2 ? 1 : 2;
   uint64_t plain_n = 0;
@@ -1192,16 +1288,20 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
   /* With the row before as the first level, the number in it is all that
      names the context. The decoder cannot look for that any sooner than it
      has the number, so it is kept by number and takes no search. */
+  uint32_t* after = NULL;
   bool follows = levels > 0 && k->ids[0] == NULL;
+  RWS_TRUSTED_BOUND(!follows || fixed == 0, "the loop counting fixed levels stops at the first null key");
   if (follows) {
     h->after = grow(h->after, &h->after_room, (size_t) alphabet + 1, sizeof(uint32_t));
-    memset(h->after, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
+    after = h->after;
+    memset(after, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
   }
 
   uint32_t ahead[AHEAD_ROWS][RWS_CONTEXT_LEVELS];
   uint64_t hashes[AHEAD_ROWS];
 
   for (size_t i = 0; i < n; i++) {
+    RWS_TRUSTED_BOUND(most < alphabet, "most is zero or a previously decoded symbol");
     size_t r = i % AHEAD_ROWS;
     if (r == 0) {
       if (i % LOOK_ROWS == 0 && i != 0)
@@ -1214,14 +1314,19 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     uint64_t hash = hashes[r];
     unsigned next = fixed;
     if (follows) {
+      RWS_BOUND(previous <= alphabet);
       hash = extend(hash, previous);
       /* one level leaves nothing that would find it in the table */
-      if (h->after[previous] == 0)
-        h->after[previous] = (levels == 1 ? add_context(h) : context_for(h, hash)) + 1;
-      index[next++] = h->after[previous] - 1;
+      if (after[previous] == 0)
+        after[previous] = (levels == 1 ? add_context(h) : context_for(h, hash)) + 1;
+      index[next++] = after[previous] - 1;
     }
     for (unsigned j = next; j < levels; j++) {
-      uint64_t part = k->ids[j] ? (UINT64_C(1) << 32 | k->ids[j][i]) : previous;
+      const uint32_t* ids = k->ids[j];
+      RWS_GHOST(if (ids != NULL) {
+        RWS_TRUSTED_BOUND(RWS_ROOM(ids) / 4 >= n, "each context key has the column's number of rows");
+      })
+      uint64_t part = ids ? (UINT64_C(1) << 32 | ids[i]) : previous;
       hash = extend(hash, part);
       index[j] = context_for(h, hash);
     }
@@ -1242,6 +1347,10 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       context* x = chain[j];
       if (x == NULL)
         continue;
+      RWS_TRUSTED_BOUND(
+        x->kinds <= x->room && (size_t) x->at + x->room <= h->entries_room && (x->n == 0 || x->kinds > 0),
+        "make_room() reserves each context's slice before count() adds a kind"
+      );
       found[j] = x->kinds;
       if (x->n == 0)
         continue;
@@ -1273,6 +1382,10 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       level = j + 1;
     }
 
+    RWS_TRUSTED_BOUND(
+      symbol < alphabet,
+      "an encoder's input or the decoder's zero or a symbol previously entered into this column's model"
+    );
     if (level == -2 && plain_n == 0) {
       level = -1;
     } else if (level == -2) {
@@ -1290,27 +1403,31 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
              there first spares those the division and the nodes, each of
              which waits for the one before. */
           uint64_t start = tree_before(h->plain_tree, alphabet, most);
-          if (c->code - weight * start * unit < weight * h->plain[most] * unit)
+          if (c->code - weight * start * unit < weight * plain[most] * unit)
             symbol = most;
           else
             symbol = tree_find(h->plain_tree, alphabet, beyond ? plain_n - 1 : (c->code / unit) >> shift, &start);
-          narrow_by(h, c, mode, weight * start, weight * h->plain[symbol], unit);
+          RWS_TRUSTED_BOUND(symbol < alphabet, "the count sought is below the sum for the used symbols");
+          narrow_by(h, c, mode, weight * start, weight * plain[symbol], unit);
           level = 0;
         }
-      } else if (h->plain[symbol] == 0) {
+      } else if (plain[symbol] == 0) {
         narrow(h, c, mode, counted, escape, total);
         level = -1;
       } else {
         uint64_t start = mode == COUNT ? 0 : tree_before(h->plain_tree, alphabet, symbol);
-        narrow(h, c, mode, weight * start, weight * h->plain[symbol], total);
+        narrow(h, c, mode, weight * start, weight * plain[symbol], total);
         level = 0;
       }
     }
     if (level == -1) {
       if (mode != DECODE && symbol != plain_kinds)
         rws_error("rws: internal error: context symbols are not in order of first use");
+      RWS_TRUSTED_BOUND(plain_kinds < alphabet, "the escape has zero weight when all numbers are in use");
       symbol = plain_kinds;
     }
+
+    RWS_BOUND(symbol < alphabet);
 
     /* Levels below the one that coded the number have not looked for it. */
     int lowest = k->all_levels ? -1 : level;
@@ -1318,22 +1435,35 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       context* x = chain[j];
       if (x == NULL)
         continue;
+      RWS_TRUSTED_BOUND(
+        x->kinds <= x->room && (size_t) x->at + x->room <= h->n_entries &&
+        h->n_entries <= h->entries_room && x->tree <= h->trees_room,
+        "make_room() reserves each context's slice before count() adds a kind"
+      );
+      RWS_TRUSTED_BOUND(
+        h->n_entries <= UINT32_MAX && x->room <= UINT32_MAX / 2,
+        "at most one entry per row and level, and all doublings together take fewer than four per entry"
+      );
       uint32_t at = j + 1 < level ? position(h, x, symbol) : found[j];
+      RWS_GHOST(if (j + 1 >= level) {
+        RWS_TRUSTED_BOUND(at <= x->kinds, "found holds an earlier position or the previous number of kinds");
+      })
       count(h, x, at, symbol, members, trees);
     }
     if (lowest <= 0) {
-      uint32_t seen = h->plain[symbol]++;
+      uint32_t seen = plain[symbol]++;
       plain_n++;
       plain_kinds += seen == 0;
-      if (mode == DECODE && h->plain[symbol] > h->plain[most])
+      if (mode == DECODE && plain[symbol] > plain[most])
         most = symbol;
       if (trees && seen != 0)
-        tree_add(h->plain_tree, alphabet, symbol);
+        tree_add(h->plain_tree, alphabet, symbol RWS_GHOST(, h->plain_tree_room));
     }
 
     if (mode == DECODE)
       symbols[i] = symbol;
     previous = symbol + 1;
+    RWS_BOUND(previous <= alphabet);
     if (mode == COUNT && (i & 1023) == 1023 && counted_bits(c) > c->limit)
       return INFINITY;
   }
@@ -2439,7 +2569,7 @@ static bool likely_repeats(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   h->sample.data = grow(h->sample.data, &h->sample.room, m, sizeof(uint32_t));
   sample_rows(h->sample.data, n, m);
   uint8_t* values = rws_writer_scratch(w, m * width);
-  rws_gather(values, data, h->sample.data, m, width);
+  rws_gather(values, data, h->sample.data, m, width RWS_GHOST(, n));
   size_t repeats = m - number_values(NULL, h, values, m, width, m);
   return (uint64_t) repeats * 8 * n >= (uint64_t) m * m;
 }
@@ -2487,7 +2617,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   /* the distinct values as they would be written, which can leave no room
      for the coded numbers */
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
-  rws_gather(values, numbers, h->firsts, p->distinct, width);
+  rws_gather(values, numbers, h->firsts, p->distinct, width RWS_GHOST(, n));
   rws_prediction saved = rws_suspend_prediction(w);
   size_t dictionary = rws_keep_blocks(w, &w->coded_values[transform != VALUES], values, p->distinct * width, width);
   w->prediction = saved;
@@ -3138,7 +3268,13 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
 
   size_t bytes = p->distinct * width;
   uint8_t* values = rws_writer_scratch(w, bytes);
-  rws_gather(values, p->transform != VALUES ? h->transformed : data, h->firsts, p->distinct, width);
+  rws_gather(
+    values,
+    p->transform != VALUES ? h->transformed : data,
+    h->firsts,
+    p->distinct,
+    width RWS_GHOST(, p->rows)
+  );
   rws_prediction saved = rws_suspend_prediction(w);
   rws_write_kept(w, &w->coded_values[p->transform != VALUES], values, bytes, width);
   w->prediction = saved;
@@ -3390,7 +3526,8 @@ static void read_symbols(rws_reader* r, const rws_context_plan* shape, uint32_t*
   bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
   h->most_contexts = limited ? shape->coded * RWS_CONTEXTS_PER_BYTE : 0;
 
-  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, true };
+  coder c = { DECODE, 0, ~UINT64_C(0), 0, NULL, shape->coded, 0, 1, 1, 0, INFINITY, NULL, true };
+  c.in = out;
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
   RWS_TRUSTED("only what encodes adds to 'out'");
@@ -3428,14 +3565,16 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
    than the number of the row after it starts. */
 RWS_TAKES(data, n * width) RWS_TAKES(symbols, n)
 RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(n <= LOOK_ROWS)
-static void place_values(uint8_t* data, const uint8_t* values, const uint32_t* symbols, size_t n, unsigned width)
+RWS_TAKES(values, distinct * width) RWS_REQUIRES(distinct <= RWS_CONTEXT_MAX_ROWS)
+static void place_values(uint8_t* data, const uint8_t* values, const uint32_t* symbols, size_t n, unsigned width
+                         RWS_GHOST(, size_t distinct))
 {
   uint32_t numbers[256];
   const size_t most = sizeof(numbers) / sizeof(numbers[0]);
   for (size_t start = 0; start < n; start += most) {
     size_t count = n - start < most ? n - start : most;
     memcpy(numbers, symbols + start, count * sizeof(uint32_t));
-    rws_gather(data + start * width, values, numbers, count, width);
+    rws_gather(data + start * width, values, numbers, count, width RWS_GHOST(, distinct));
   }
 }
 
@@ -3447,6 +3586,10 @@ RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
 RWS_REQUIRES(n <= RWS_CONTEXT_MAX_ROWS)
 static void undo_transform(uint8_t* data, size_t n, unsigned width, unsigned transform, const rws_source* key)
 {
+  RWS_TRUSTED_BOUND(
+    transform == STEPS || key->bytes >= n * key->width,
+    "rws_context_shape() takes differences only from a key that rws_derived_key() checked covers the column"
+  );
   if (width == 4) {
     uint32_t* x = (uint32_t*) data;
     if (transform == STEPS) {
@@ -3503,7 +3646,7 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
       R_CheckUserInterrupt();
 
     size_t count = shape->rows - start > LOOK_ROWS ? LOOK_ROWS : shape->rows - start;
-    place_values(data + start * width, h->values, symbols + start, count, width);
+    place_values(data + start * width, h->values, symbols + start, count, width RWS_GHOST(, shape->distinct));
   }
   unsigned transform = (shape->model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
   if (transform != VALUES)

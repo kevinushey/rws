@@ -246,9 +246,11 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_BOUND(claim)` | this is so; in a loop, each time that the code comes here |
 | `RWS_ROOM(p)` | within one of these claims: the bytes that there are at `p` |
 | `RWS_TRUSTED_BOUND(claim, why)` | this is so, for a reason the checker cannot see |
+| `RWS_TRUSTED_PREFIX(p, n, why)` | the allocation includes `n` bytes immediately before the pointer parameter `p` |
 
-All but the last, `RWS_STEADY()` and `RWS_RETURNS_NEW` are checked as well as used: what a
-function requires where it is called, what it ensures where it returns, and
+The checker takes both trusted notes, `RWS_STEADY()` and
+`RWS_RETURNS_NEW` as given. For the others it checks what a function
+requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
@@ -433,13 +435,23 @@ enough, `RWS_TRUSTED_BOUND()` says why it is so. Nothing looks at that reason
 again, so make the claim no wider than it has to be: if it takes a check that
 came before, have it hold only where that check passed.
 
+A trusted prefix gives room behind a pointer. The count is a constant in
+bytes, even for a pointer to larger elements. It leaves the room ahead of
+the pointer unchanged. For example, `rws_own_copy()` allocates a header
+followed by the payload and returns the payload pointer. The four helpers
+that go back to the header use one shared prefix note. The checker verifies
+each access within the header and trusts that callers supply such a copy.
+
 ## Whether a proof means anything
 
 Notes that contradict each other would prove everything. `--reach` puts a
 test that can fail in the place of each one, and reports those that are
 "proved" even so. The cases are checked that way on every run. Look at
 what it says after adding notes. Some of it is harmless: code that is dead in
-this build, and what comes after a line that is reported.
+this build, and what comes after a line that is reported. Use
+`--reach --quick` to check what clang alone discards. Running the
+prover on deliberately fallible checks can take considerably more
+memory than the ordinary audit.
 
 ## What it takes for granted
 
@@ -532,81 +544,81 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-18,362 of the library's 20,505 checks. The prover settles
-another 1,468, leaving 675 open. With Homebrew clang 23.1.8 the
-corresponding counts are 18,430, 1,400 and 675. Both leave 60
-open checks on memory of unknown size.
+18,705 of the library's 20,967 checks. The prover settles another
+1,720, leaving 542 open. Of those, 39 concern memory of unknown size.
+With `--audit` another 215 checks open, leaving 757 open in all
+(96.39% proved).
 
-With `--audit` another 198 checks open on Apple clang and 199 on
-Homebrew clang. That leaves 873 and 874 open, respectively, or
-95.74% proved with each. The last two columns include both ordinary
-open checks and conditional checks.
-
-The sizes that reading works with come from a file, so the functions
-that reading can come to matter most. They have 6,634 of the checks:
+The reader and decoders account for **7,144 checks**. Apple clang 21
+leaves 779 of them to the prover and Homebrew clang 23.1.8 leaves 767.
+Both runs finish with **zero open checks and zero conditional checks**
+under the assumptions below. To repeat the audit from `tools/bounds-proof`,
+start at all four reader entry points.
 
 ```sh
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
 ```
 
-Of those, 164 are open after `--audit` with Apple clang and 176 with
-Homebrew clang, or 97.53% and 97.35% proved.
+The earlier audit covered 6,634 checks and left 164 open on Apple
+clang and 176 on Homebrew clang. The new checks include obligations
+at the calls to the decoders. For example, the caller of the matrix
+decoder must supply enough bytes for the declared element count and
+width. The decoder in turn checks its offsets within that buffer.
 
-None of the open checks is of a product in a note that nothing shows to
-stay within 64 bits. What bounds each is noted where the code has it: the
-rows of a matrix and the length of a vector by `R_XLEN_T_MAX`, the width
-of an element by 16, the bits of a packing by 64, and the sizes of a block
-by what `rws_read_block_header()` accepts.
+The library has 215 uses of `RWS_TRUSTED_BOUND()` in 22 C sources,
+up from 115 before closing the reader checks. Of these, 54 describe
+the space available through a pointer. The other 161 describe values.
+There are 58 in `rws-read.c`. These counts include each macro definition
+once. The copy header also has the shared `RWS_TRUSTED_PREFIX()` note.
 
-The library has 115 claims with `RWS_TRUSTED_BOUND()` in 16 sources,
-which the checker takes as given. Of these, 28 are about how much
-memory a pointer has: what R gives for a vector or a variable
-it looks up, what the caller of the C interface passes, and the streams
-of a block of records.
-The other 87 are about values. Some are the contents of an array that
-earlier code checked or built, or what a function of R's returns. About
-half say again, where it is used, what another function checked of the
-file: the checker loses a field after a store that it cannot tell from the
-struct, or after a call that was lent another field of it. The reader has
-39 of the claims, and they are where a mistake would matter most.
+For example, the checker verifies that `block_codes()` returns enough
+codes for a block. Once the pointers have been stored in an array,
+the lookup and difference decoders rely on trusted notes to recover
+those lengths. The context decoder trusts that each level has the
+space included for it in `tree_size()`. The checker then verifies the
+node offsets within the level. Other assumptions include the contents
+of previously validated index arrays, facts about R's vectors, and
+fields that have kept their values across calls.
 
-For example, the loops in `rws_polynomial_contrasts()` are checked
-against the level count and the sizes of its output and workspace.
-The checker still needs to verify all three at the call in
-`find_polynomial()`, where the buffers come from the QR workspace.
+The table covers the whole library with Apple clang 21. The last
+column includes conditional checks. All remaining open checks are
+outside the reader paths. For instance, the checker verifies the loops
+in `rws_polynomial_contrasts()` against the level count and the sizes
+of its output and workspace. It still needs to verify all three at the
+call in `find_polynomial()` on the writer side.
 
-| Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
-|---|---:|---:|---:|---:|---:|
-| `rws-api.c` | 315 | 0 | 0 | 0 | 0 |
-| `rws-columns.c` | 425 | 14 | 14 | 14 | 14 |
-| `rws-compat.c` | 304 | 5 | 5 | 6 | 6 |
-| `rws-compress.c` | 2,019 | 43 | 42 | 50 | 48 |
-| `rws-contexts.c` | 1,798 | 108 | 107 | 132 | 129 |
-| `rws-decompress.c` | 446 | 0 | 0 | 0 | 0 |
-| `rws-derived.c` | 927 | 36 | 34 | 39 | 36 |
-| `rws-digits.c` | 60 | 5 | 5 | 5 | 5 |
-| `rws-errors.c` | 58 | 0 | 0 | 0 | 0 |
-| `rws-exp.c` | 25 | 0 | 0 | 0 | 0 |
-| `rws-filter.c` | 1,164 | 31 | 30 | 50 | 48 |
-| `rws-format.c` | 322 | 1 | 1 | 1 | 1 |
-| `rws-glm.c` | 302 | 8 | 8 | 8 | 8 |
-| `rws-history.c` | 177 | 4 | 4 | 5 | 5 |
-| `rws-io.c` | 1,037 | 2 | 2 | 2 | 2 |
-| `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
-| `rws-masks.c` | 166 | 7 | 7 | 7 | 7 |
-| `rws-matrix.c` | 507 | 35 | 34 | 39 | 38 |
-| `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
-| `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
-| `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
-| `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
-| `rws-qr.c` | 2,414 | 70 | 72 | 136 | 136 |
-| `rws-read.c` | 1,811 | 21 | 25 | 27 | 40 |
-| `rws-rows.c` | 560 | 50 | 50 | 59 | 59 |
-| `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
-| `rws-text.c` | 102 | 1 | 1 | 1 | 1 |
-| `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
-| `rws-wrappers.c` | 192 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,723 | 184 | 184 | 229 | 229 |
+| Source | Checks | Open | Open with `--audit` |
+|---|---:|---:|---:|
+| `rws-api.c` | 315 | 0 | 0 |
+| `rws-columns.c` | 493 | 9 | 9 |
+| `rws-compat.c` | 304 | 5 | 6 |
+| `rws-compress.c` | 2,019 | 43 | 50 |
+| `rws-contexts.c` | 1,895 | 73 | 93 |
+| `rws-decompress.c` | 446 | 0 | 0 |
+| `rws-derived.c` | 961 | 37 | 40 |
+| `rws-digits.c` | 63 | 3 | 3 |
+| `rws-errors.c` | 58 | 0 | 0 |
+| `rws-exp.c` | 25 | 0 | 0 |
+| `rws-filter.c` | 1,212 | 31 | 49 |
+| `rws-format.c` | 322 | 1 | 1 |
+| `rws-glm.c` | 302 | 6 | 6 |
+| `rws-history.c` | 202 | 0 | 0 |
+| `rws-io.c` | 1,037 | 2 | 2 |
+| `rws-log.c` | 94 | 0 | 0 |
+| `rws-masks.c` | 173 | 3 | 3 |
+| `rws-matrix.c` | 580 | 34 | 39 |
+| `rws-policy.c` | 82 | 0 | 0 |
+| `rws-predict.c` | 641 | 12 | 18 |
+| `rws-predictions.c` | 571 | 10 | 12 |
+| `rws-product.c` | 286 | 13 | 16 |
+| `rws-qr.c` | 2,452 | 58 | 124 |
+| `rws-read.c` | 1,876 | 0 | 0 |
+| `rws-rows.c` | 573 | 48 | 57 |
+| `rws-table.c` | 45 | 0 | 0 |
+| `rws-text.c` | 102 | 1 | 1 |
+| `rws-timestamps.c` | 86 | 0 | 0 |
+| `rws-wrappers.c` | 192 | 0 | 0 |
+| `rws-write.c` | 3,560 | 153 | 228 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
@@ -623,16 +635,16 @@ and coded bytes. The column planner also gives the lengths of the
 samples used to score a model. The tally records the bounds on its
 chosen levels, context numbers and pair numbers. A new pair takes
 the next number and an existing pair reuses its number relative to
-the current base. The direct slot calculation and some assignments
-of context numbers still need proofs. Seven open checks in `rws-contexts.c`
-still lack a size.
+the current base. For the decoder, the prover can use the fact that
+shifting two unsigned indices right by the same amount preserves their
+order. For a selection bitmap it relates the number of bytes to the
+rounded bit count, including when clang masks off known zero bits.
 
 The QR plan and workspace give the size of each slice in rows,
 columns or samples. The layout measures the scratch space first and
-checks each slice against the allocation on the second pass. On both
-compilers 12 open QR checks still lack a size. The workspace groups
-the saved diagonal elements with their counts and the polynomial
-contrasts with their scratch space.
+checks each slice against the allocation on the second pass. The
+workspace groups the saved diagonal elements with their counts and
+the polynomial contrasts with their scratch space.
 
 The matrix planner gives the sizes of the row order, index and scratch
 arrays. The prediction and column codecs give the space each takes in
@@ -640,8 +652,7 @@ the shared work buffers. The reader tracks the capacities of its object
 and reachability stacks. The writer tracks the lengths of digit columns,
 repeated vectors and fit lists. The digit writer bounds the number of
 distinct strings by the row count and sizes the number buffer at four
-or eight bytes per row. The initial allocation and the increment of
-the distinct count still need proofs.
+or eight bytes per row.
 
 The writer counts bytes sent to a file separately from bytes in memory.
 When filling borrowed spans from the end, it checks their offsets and
@@ -670,10 +681,9 @@ but cannot associate each stream with its length. In `rws-write.c`,
 `trial_flush()` still has to show that the length passed to
 `rws_string_planes()` fits in a block.
 
-Apple clang 21 and Homebrew clang 23.1.8 both leave one open check
-in `rws-format.c`: `rws_account_method()` passes the first byte of a
-chosen prediction to `rws_prediction_stat()`, which requires one of the
-prediction methods. The checker verifies that every filter's version
+Apple clang 21 leaves one open check in `rws-format.c`.
+`rws_account_method()` passes the first byte of a chosen prediction to
+`rws_prediction_stat()`, which requires one of the prediction methods. The checker verifies that every filter's version
 fits in the feature bitmap and that every packed entry has an element
 width of at least four bytes. With at most 32 bits per code, even rounding
 the packed length up to a whole byte leaves it within the decoded size.
@@ -688,7 +698,6 @@ can return zero to decline, and a constant packed block can still be
 chosen with zero bytes.
 
 Apple clang 21 and Homebrew clang 23.1.8 each settle, with the prover,
-all 446 checks in `rws-decompress.c`. This relies on
-15 claims with
+all 446 checks in `rws-decompress.c`. This relies on 15 claims with
 `RWS_TRUSTED_BOUND()` and the notes of functions in other files.
 The checker verifies those notes where the functions are defined.

@@ -105,27 +105,44 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
     const rws_source* key = read_key(r);
     if (key == NULL || key->width != 8 || key->rows != terms * columns)
       rws_corrupt("invalid matrix product factor");
+    RWS_TRUSTED_BOUND(key->bytes == key->rows * 8 && key->rows <= RWS_DERIVED_BUDGET / 8,
+                      "read_key() required a whole double key");
     factor = (const double*) key->data;
   }
 
+  RWS_TRUSTED_BOUND(
+    rows <= RWS_DERIVED_BUDGET / 4 && terms <= RWS_DERIVED_BUDGET / 4 &&
+      source->rows == rows * terms && source->bytes == source->rows * source->width,
+    "read_key() required a whole vector, and reading the factor does not change the source"
+  );
   shape->flags = flags;
   shape->product = (rws_product) {
-    .source = source->data,
     .width = source->width,
     .rows = (size_t) rows,
     .terms = (size_t) terms,
     .columns = (size_t) columns,
-    .factor = factor,
     .fused = (flags & RWS_PRODUCT_FUSED) != 0
   };
+  shape->product.source = source->data;
+  RWS_GHOST(if (factor != NULL) { RWS_BOUND(RWS_ROOM(factor) / 8 >= terms * columns); })
+  shape->product.factor = factor;
   return (size_t) (rows * columns);
 }
 
-void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape)
+void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape RWS_GHOST(, size_t n))
 {
   rws_product m = shape->product;
   unsigned flags = shape->flags;
   size_t rows = m.rows, columns = m.columns, terms = m.terms;
+
+  RWS_TRUSTED_BOUND(
+    columns > 0 && columns <= RWS_PRODUCT_MAX_COLUMNS && rows <= R_XLEN_T_MAX / columns && rows * columns == n,
+    "rws_product_shape_of() checked these dimensions and returned their product"
+  );
+  RWS_TRUSTED_BOUND(
+    terms <= RWS_DERIVED_BUDGET / 4,
+    "each term is at least one integer of a key that whole_key() required to be complete"
+  );
 
   /* the terms that the product carries, and the working space */
   size_t carried = (flags & RWS_PRODUCT_FACTOR_KEY ? 0 : terms * columns) +
@@ -137,11 +154,16 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
     m.factor = next;
     next += terms * columns;
   }
+  RWS_GHOST(size_t scale = flags & RWS_PRODUCT_SCALE ? terms : 0;)
+  RWS_GHOST(size_t center = flags & RWS_PRODUCT_CENTER ? terms : 0;)
+  RWS_BOUND(RWS_ROOM(next) >= (RWS_PRODUCT_WORK + center + scale) * sizeof(double));
   if (flags & RWS_PRODUCT_CENTER) {
     rws_get_bytes(r, next, terms * sizeof(double));
     m.center = next;
     next += terms;
+    RWS_BOUND(RWS_ROOM(next) >= (RWS_PRODUCT_WORK + scale) * sizeof(double));
   }
+  RWS_BOUND(RWS_ROOM(next) >= (RWS_PRODUCT_WORK + scale) * sizeof(double));
   if (flags & RWS_PRODUCT_SCALE) {
     rws_get_bytes(r, next, terms * sizeof(double));
     m.scale = next;
@@ -150,6 +172,7 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 
   /* The steps are checked for each band, and not once: a look for an
      interrupt runs event handlers, which can change the rounding mode. */
+  RWS_BOUND(RWS_ROOM(next) >= RWS_PRODUCT_WORK * sizeof(double));
   size_t band = band_rows(columns, terms);
   for (size_t first = 0; first < rows; first += band) {
     size_t count = rows - first < band ? rows - first : band;

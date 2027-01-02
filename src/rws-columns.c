@@ -16,10 +16,14 @@
    of what a writer has only for the moment, are copies from the start,
    those of indices the one that the context keys have if they keep it. */
 typedef struct column {
-  const int32_t* data RWS_POINTS_INTO(copy) RWS_POINTS_INTO(shared); /* NULL while the key is still to be converted from 'lent' */
-  int32_t* copy RWS_OWNED; /* owned: reused by the key that pushes this one out, or NULL */
-  void* shared RWS_OWNED; /* a copy that other histories hold too, in place of 'copy', or NULL */
-  const void* lent;    /* the vector's elements, or NULL once nothing reads them */
+  /* A dictionary arrives in pieces. 'kept' can be set before 'rows',
+     and a key can have more rows than it keeps. */
+  RWS_GHOST(size_t kept RWS_AT_MOST(RWS_KEY_ROWS); size_t capacity; size_t lent_rows;)
+  /* NULL while the key is still to be converted from 'lent' */
+  const int32_t* data RWS_POINTS_INTO(copy) RWS_POINTS_INTO(shared) RWS_HAS(kept);
+  int32_t* copy RWS_OWNED RWS_HAS(capacity); /* reused by the key that pushes this one out, or NULL */
+  void* shared RWS_OWNED RWS_HAS(kept * 4); /* held by other histories in place of 'copy', or NULL */
+  const void* lent RWS_HAS(lent_rows * (integer ? 4 : 8)); /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
   unsigned lender;     /* reader only: as in rws_source */
   bool integer;
@@ -57,12 +61,16 @@ void rws_free_columns(rws_columns* columns)
   free(columns);
 }
 
+RWS_ENSURES(result == (rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS))
 static size_t kept_rows(size_t rows)
 {
   return rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
 }
 
 /* The newest key, which has no rows yet. */
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_ENSURES(width == (result->integer ? 4 : 8))
+RWS_ENSURES(result->kept == 0 && result->data == 0 && result->shared == 0 && result->lent == 0)
 static column* push_key(rws_histories* histories, unsigned width)
 {
   column* keys = workspace(&histories->columns)->keys;
@@ -81,11 +89,14 @@ static void count_key_rows(rws_histories* histories, size_t rows)
     histories->stats->values[RWS_STAT_column_key_rows] += rows;
 }
 
+RWS_REQUIRES(limit <= RWS_KEY_ROWS) RWS_ENSURES(key->capacity == limit)
+RWS_PRESERVES(key, shared) RWS_PRESERVES(key, integer)
 static void reserve_key(rws_histories* histories, column* key, size_t limit)
 {
   int32_t* values = realloc(key->copy, limit * sizeof(int32_t));
   if (values == NULL)
     rws_no_memory("rws: cannot allocate column keys");
+  RWS_GHOST(key->capacity = limit;)
   key->copy = values;
   count_key_rows(histories, limit);
 }
@@ -94,6 +105,7 @@ static void reserve_key(rws_histories* histories, column* key, size_t limit)
    hashes. Here doubles contribute a signed fixed-point approximation.
    Scaling by a power of two and truncating is reproducible. Even a poor
    approximation only affects the size of the residuals. */
+RWS_TAKES(data, (i + 1) * 8) RWS_REQUIRES(i < RWS_KEY_ROWS)
 static inline int32_t fixed_point(const void* data, size_t i)
 {
   const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
@@ -108,6 +120,8 @@ static inline int32_t key_value(const column* key, size_t i)
   return key->data != NULL ? key->data[i] : fixed_point(key->lent, i);
 }
 
+RWS_TAKES(out, count) RWS_TAKES(data, count * (integer ? 4 : 8))
+RWS_REQUIRES(count <= RWS_KEY_ROWS)
 static void convert(int32_t* out, const void* data, size_t count, bool integer)
 {
   if (integer) {
@@ -131,12 +145,17 @@ static bool shares_copy(const rws_histories* histories, const column* key)
 }
 
 /* Give a key numbers that no vector holds, and let go of its vector. */
+RWS_PRESERVES(key, kept)
 static void own(rws_histories* histories, column* key)
 {
   if (key->lent == NULL)
     return;
 
   size_t limit = kept_rows(key->rows);
+  RWS_TRUSTED_BOUND(
+    key->kept == limit && key->lent_rows == limit,
+    "only lend_column() leaves a vector in lent, with its width and this many rows"
+  );
   if (shares_copy(histories, key)) {
     key->shared = rws_copy_lent(histories, key->lent, limit * sizeof(int32_t));
     key->data = key->shared;
@@ -154,6 +173,7 @@ static void own(rws_histories* histories, column* key)
 
 /* The next key, from a whole vector: one that a reader has made and
    holds, or one that 'stays' as it is until a writer's next callback. */
+RWS_TAKES(data, rows * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows <= SIZE_MAX / 16)
 RWS_LENDS_TO(histories) static void lend_column(
   rws_histories* histories,
   const void* data,
@@ -163,6 +183,8 @@ RWS_LENDS_TO(histories) static void lend_column(
   SEXP vector
 ) {
   column* key = push_key(histories, width);
+  RWS_BOUND(width == (key->integer ? 4 : 8));
+  RWS_GHOST(key->kept = kept_rows(rows); key->lent_rows = key->kept;)
   key->lent = data;
   key->rows = rows;
   if (key->integer)
@@ -197,6 +219,7 @@ void rws_cache_column(
   if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
   stays = stays && histories->borrow;
+  RWS_BOUND(!stays || count == rows);
   if (vector != NULL || stays) {
     lend_column(histories, data, rows, width, stays, vector);
     return;
@@ -206,11 +229,20 @@ void rws_cache_column(
   column* key = start == 0 ? push_key(histories, width) : histories->columns->keys;
   if (start == 0) {
     reserve_key(histories, key, limit);
+    RWS_GHOST(key->kept = limit;)
     key->data = key->copy;
   }
 
   if (count > limit - start)
     count = limit - start;
+  RWS_GHOST(if (start) {)
+    RWS_TRUSTED_BOUND(
+      width == (key->integer ? 4 : 8) && key->capacity == limit,
+      "the first piece of the dictionary set the width and reserved the whole key"
+    );
+  RWS_GHOST(})
+  RWS_BOUND(width == (key->integer ? 4 : 8));
+  RWS_BOUND(start <= limit);
   convert(key->copy + start, data, count, key->integer);
   /* A dictionary arrives in pieces. Never predict from a partial key. */
   if (start + count == limit)
@@ -226,6 +258,7 @@ void rws_share_column(rws_histories* histories, void* copy, size_t rows, size_t 
   if (start == 0) {
     free(key->copy);
     key->copy = NULL;
+    RWS_GHOST(key->kept = kept_rows(rows);)
     key->shared = rws_hold_copy(copy);
     key->data = key->shared;
   }
@@ -818,7 +851,10 @@ static inline unsigned decode_codes(const decoding* d, uint8_t* dest, unsigned m
 }
 
 /* The same for a reader, once validate() has checked the index. */
-static const int32_t* read_key(rws_histories* histories, unsigned id, size_t start)
+RWS_REQUIRES(id <= RWS_COLUMN_KEYS)
+RWS_REQUIRES(!id || (start < RWS_KEY_ROWS && count <= RWS_KEY_ROWS - start))
+RWS_RETURNS(count)
+static const int32_t* read_key(rws_histories* histories, unsigned id, size_t start RWS_GHOST(, size_t count))
 {
   if (id == 0)
     return NULL;
@@ -826,6 +862,11 @@ static const int32_t* read_key(rws_histories* histories, unsigned id, size_t sta
   column* key = &histories->columns->keys[id - 1];
   if (key->data == NULL)
     own(histories, key);
+  RWS_TRUSTED_BOUND(
+    start <= key->kept && count <= key->kept - start,
+    "validate() checked both keys have these rows and they keep up to RWS_KEY_ROWS"
+  );
+  RWS_BOUND(RWS_ROOM(key->data + start) >= count * 4);
   return key->data + start;
 }
 
@@ -854,8 +895,8 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     RWS_GHOST(count * 4, (size_t) p.exceptions * 8,)
     r->work,
     (const uint8_t*) r->codes + count * 4,
-    read_key(&r->histories, p.first, p.start),
-    read_key(&r->histories, p.second, p.start),
+    read_key(&r->histories, p.first, p.start RWS_GHOST(, count)),
+    read_key(&r->histories, p.second, p.start RWS_GHOST(, count)),
     count,
     power10(p.exponent),
     p.slope,

@@ -133,6 +133,12 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
   const SEXP* strings = TYPEOF(x) == STRSXP ? STRING_PTR_RO(x) : NULL;
   const int* integers = TYPEOF(x) == STRSXP ? NULL : DATAPTR_RO(x);
   for (size_t i = 0; i < n; i++) {
+    RWS_GHOST(if (!strings) {)
+      RWS_TRUSTED_BOUND(
+        RWS_ROOM(integers) >= n * 4,
+        "the logicals and integers that read_codes() and code_factor() take are both four bytes"
+      );
+    RWS_GHOST(})
     uint64_t key = strings != NULL ? (uint64_t) (uintptr_t) strings[i] :
                                      UINT64_C(1) << 32 | (uint32_t) integers[i];
     size_t slot = (size_t) (key * UINT64_C(0x9E3779B97F4A7C15) >> (64 - BITS));
@@ -1064,7 +1070,8 @@ static bool exact_centring(void)
     source[i] = four;
 
   double center = one, scale = ten;
-  rws_product m = { .source = source, .width = 8, .rows = count, .terms = 1, .center = &center, .scale = &scale };
+  rws_product m = { .width = 8, .rows = count, .terms = 1, .center = &center, .scale = &scale };
+  m.source = source;
   centred_column(&m, 0, 0, count, to);
   for (size_t i = 0; i < count; i++) {
     if (to[i] != 0.3)
@@ -1107,6 +1114,9 @@ bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* 
  * first such row of column 0, and each later column is 'stride' doubles on.
  */
 RWS_TAKES(a, count) RWS_TAKES(t, k)
+RWS_REQUIRES(from <= k && k <= RWS_QR_MAX_COLUMNS)
+RWS_REQUIRES(first <= stride && count <= stride - first)
+RWS_TAKES(columns, k * stride)
 static void replay_steps(
   double* a,
   size_t first,
@@ -1128,7 +1138,8 @@ static void replay_steps(
 }
 
 /* Steps 'from' to k-1 on every row, a block of rows at a time. */
-RWS_TAKES(a, count) RWS_TAKES(t, k)
+RWS_TAKES(a, count) RWS_TAKES(t, k) RWS_REQUIRES(k <= RWS_QR_MAX_COLUMNS && count <= stride)
+RWS_TAKES(columns, k * stride)
 static void replay_rows(
   double* a,
   size_t count,
@@ -1148,7 +1159,8 @@ static void replay_rows(
   }
 }
 
-RWS_TAKES(a, count) RWS_TAKES(t, k)
+RWS_TAKES(a, count) RWS_TAKES(t, k) RWS_REQUIRES(k <= RWS_QR_MAX_COLUMNS && count <= stride)
+RWS_TAKES(columns, k * stride)
 static void replay_column(
   double* a,
   size_t count,
@@ -1202,6 +1214,10 @@ static void read_doubles(rws_reader* r, double* out, size_t n)
     if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) ||
         rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
       rws_corrupt("invalid QR matrix scales");
+    RWS_TRUSTED_BOUND(
+      distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS,
+      "rws_matrix_shape() checked both row counts of the single column"
+    );
     rws_read_matrix(r, (uint8_t*) out, n, 8, rows, distinct);
     return;
   }
@@ -1302,6 +1318,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       memcpy(r->kept_qr.scales, scale, below * 8);
     if (flags & RWS_QR_PRODUCT) {
       rws_get_bytes(r, multipliers, p * 8);
+      RWS_TRUSTED_BOUND(r->kept_qr.rows == rows, "rws_keep_qr() set the rows and rws_get_bytes() leaves them alone");
       product = r->kept_qr.product;
     }
   }
@@ -1329,6 +1346,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       }
       if (distinct != levels[k])
         rws_corrupt("invalid QR matrix lookup");
+      RWS_TRUSTED_BOUND(
+        RWS_ROOM(values) >= levels[k] * sizeof(double),
+        "n_values is the sum of levels for the lookup columns and values passed only the earlier ones"
+      );
       look_up(column, RAW(codes_), rows, values RWS_GHOST(, levels[k]));
       values += levels[k];
     } else {
@@ -1351,6 +1372,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       for (size_t i = 0; i < below; i++)
         a[i] *= scale[i];
     }
+    RWS_TRUSTED_BOUND(
+      RWS_ROOM(scalars) >= k * sizeof(double),
+      "n_scalars includes k for every non-raw column and scalars passed only the earlier ones"
+    );
     replay_column(a, below, data + p, rows, k, scalars, 1.0 / -column[k], loops);
     scalars += k;
 

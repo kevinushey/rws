@@ -523,15 +523,16 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
    Dictionary indices are in no vector: a key of those has the copy that
    the context keys keep of them, or else codes from the start. */
 typedef struct rws_keys {
-  uint16_t* values RWS_OWNED; /* the codes of the rows it keeps, or NULL while 'source' is set */
+  RWS_GHOST(size_t values_room;)
+  uint16_t* values RWS_OWNED RWS_HAS(values_room); /* codes of the rows kept, or NULL while 'source' is set */
   size_t rows;
-  size_t length; /* the elements of the vector, also where 'rows' is still zero */
+  size_t length RWS_AT_MOST(SIZE_MAX / 16); /* the elements of the vector, also where 'rows' is still zero */
   size_t kept RWS_AT_MOST(length); /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
   RWS_GHOST(size_t source_room;)
   const uint8_t* source RWS_POINTS_INTO(shared) RWS_HAS(source_room); /* the elements, or NULL */
   void* shared RWS_OWNED; /* the copy of a dictionary's indices that 'source' is, or NULL */
   unsigned width RWS_WHERE(source == 0 || width == 4 || width == 8)
-    RWS_WHERE(width != 4 || length <= source_room / 4) RWS_WHERE(width != 8 || length <= source_room / 8);
+    RWS_WHERE(length * width <= source_room);
   unsigned lender; /* reader only: as in rws_source */
 } rws_keys;
 
@@ -631,7 +632,7 @@ void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* h
 
 typedef struct rws_column_dictionary {
   uint8_t* values RWS_OWNED RWS_HAS(count * width);
-  size_t count;
+  size_t count RWS_AT_MOST(RWS_MATRIX_MAX_ROWS);
   unsigned width RWS_WHERE(width == 4 || width == 8 || (width == 0 && count == 0));
 } rws_column_dictionary;
 
@@ -773,7 +774,7 @@ RWS_LENDS_TO(histories) void rws_remember_keys(
 );
 /* 'copy' is where the context keys have the same indices, or NULL if they
    keep none of them. */
-RWS_TAKES(data, count * 4)
+RWS_TAKES(data, count * 4) RWS_TAKES(copy, rows * 4)
 void rws_remember_indices(
   rws_histories* histories,
   const void* data,
@@ -786,6 +787,9 @@ void rws_remember_indices(
    codes of its own, which take half of what the copy does. */
 void rws_unshare_indices(rws_histories* histories, const void* copy);
 void rws_snapshot_keys(rws_histories* histories);
+RWS_TAKES(data, count * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows <= SIZE_MAX / 16) RWS_REQUIRES(start + count <= rows)
+RWS_REQUIRES(vector == NULL || count == rows) RWS_REQUIRES(!stays || count == rows)
 void rws_cache_column(
   rws_histories* histories,
   const void* data,
@@ -798,6 +802,7 @@ void rws_cache_column(
 );
 /* The same for 'count' indices of a dictionary from 'start', which the
    context keys have in 'copy'. */
+RWS_TAKES(copy, rows * 4)
 void rws_share_column(rws_histories* histories, void* copy, size_t rows, size_t start, size_t count);
 void rws_snapshot_columns(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
@@ -822,6 +827,7 @@ RWS_TAKES(data, size) void rws_remember_literal(
   uintptr_t name,
   SEXP vector
 );
+RWS_TAKES(data, size)
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size, SEXP vector);
 RWS_LENDS_TO(histories) void rws_remember_context(
   rws_histories* histories,
@@ -1881,7 +1887,8 @@ void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n
    'places' has the position of every element instead, if it is not NULL. */
 typedef struct rws_column_order {
   unsigned first, middle, end;
-  const uint8_t* places;
+  const uint8_t* places RWS_HAS(length);
+  RWS_GHOST(size_t length;)
 } rws_column_order;
 
 static inline bool rws_is_reordered(rws_column_order order)
@@ -2058,6 +2065,7 @@ bool rws_qr_fits(size_t rows, size_t columns);
    RWS_QR_LEVELS. */
 RWS_TAKES(codes, n) RWS_RETURNS_AT_MOST(RWS_QR_LEVELS)
 RWS_REQUIRES(n <= XLENGTH(x))
+RWS_REQUIRES(TYPEOF(x) == INTSXP || TYPEOF(x) == LGLSXP || TYPEOF(x) == STRSXP)
 size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes);
 
 /* Whether this can be a QR matrix, which rules out most others within a
@@ -2194,14 +2202,14 @@ void rws_qr_fma(const double* x, const double* y, const double* z, double* out, 
  * scale() leave it.
  */
 typedef struct rws_product {
-  const void* source;   /* 'rows' by 'terms' integers or doubles, in column order */
-  unsigned width;       /* the bytes of one of them, 4 or 8 */
+  const void* source RWS_HAS(rows * terms * width); /* 'rows' by 'terms', in column order */
+  unsigned width RWS_WHERE(width == 4 || width == 8); /* bytes per element */
   size_t rows;
   size_t terms;         /* the columns of the source and the rows of the factor */
   size_t columns;       /* of the factor and of the result */
-  const double* factor; /* 'terms' by 'columns' */
-  const double* center; /* one for each column of the source, or NULL */
-  const double* scale;
+  const double* factor RWS_HAS(terms * columns);
+  const double* center RWS_HAS(terms); /* one for each column of the source, or NULL */
+  const double* scale RWS_HAS(terms);
   bool fused;
 } rws_product;
 
@@ -2217,6 +2225,7 @@ typedef struct rws_product {
  * file says they do: see rws_qr_exact().
  */
 RWS_TAKES(work, RWS_PRODUCT_WORK)
+RWS_TAKES(out, m->columns ? (m->columns - 1) * stride + count : 0)
 RWS_REQUIRES(first <= m->rows && count <= m->rows - first)
 bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* out, size_t stride, double* work);
 
@@ -2262,9 +2271,11 @@ RWS_TAKES(data, n)
 void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 RWS_TAKES(source, n * width) RWS_TAKES(out, n * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
+RWS_REQUIRES(rows > 0 && n == rows * (n / rows)) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
-void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
+RWS_TAKES(out, n * width) RWS_TAKES(source, rows * width) RWS_TAKES(index, n)
+void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width
+                RWS_GHOST(, size_t rows));
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask.
    'literal' is what the blocks take, or zero if that is not known; or what
    the column takes 'coded' from its contexts. */
@@ -2551,9 +2562,13 @@ RWS_REQUIRES(method <= RWS_DECIMAL_PREDICTION)
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && rows <= RWS_WIDE_MAX_ROWS && n <= R_XLEN_T_MAX)
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
+RWS_REQUIRES(n == rows * (n / rows) && distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
+RWS_REQUIRES(n <= RWS_MATRIX_MAX_BYTES)
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
 RWS_TAKES(data, n) RWS_QR_SHAPE
@@ -2568,10 +2583,11 @@ uint64_t rws_glm_shape(rws_reader* r);
 RWS_TAKES(data, n)
 void rws_read_glm(rws_reader* r, double* data, size_t n);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
-void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width RWS_GHOST(, size_t n));
 RWS_TAKES(
   data,
-  kind < RWS_VALUE(RWS_LGL) || kind > RWS_VALUE(RWS_REAL) ? 0 : kind == RWS_VALUE(RWS_REAL) ? n * 8 : n * 4
+  (kind == RWS_VALUE(RWS_LGL) || kind == RWS_VALUE(RWS_INT) ? 4 * n : 0) + (kind == RWS_VALUE(RWS_REAL) ? 8 * n : 0)
 )
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);
 
@@ -2717,6 +2733,8 @@ typedef struct rws_selection {
 } rws_selection;
 
 size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection);
+RWS_TAKES(data, selection->lines * selection->across * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(selection->lines <= RWS_SELECTION_MAX_LINES && selection->across <= RWS_DERIVED_BUDGET / 4)
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width);
 
 /* What comes in place of the length of a matrix product: its shape, and
@@ -2727,7 +2745,8 @@ typedef struct rws_product_shape {
 } rws_product_shape;
 
 size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape);
-void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape);
+RWS_TAKES(data, n) RWS_REQUIRES(n <= R_XLEN_T_MAX)
+void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape RWS_GHOST(, size_t n));
 RWS_TAKES(data, n)
 void rws_read_prediction(rws_reader* r, double* data, size_t n);
 
@@ -2762,7 +2781,8 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
 void rws_read_pins(rws_reader* r);
-void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width RWS_GHOST(, size_t n));
 
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and
    with RWS_HEADER_ENCODING in 'flags' the name of its encoding, which goes

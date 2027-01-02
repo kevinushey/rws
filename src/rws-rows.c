@@ -722,10 +722,13 @@ size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
   return read_map(r, &h->strings[slot], mode);
 }
 
-void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width)
+void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width RWS_GHOST(, size_t n))
 {
   const rws_row_map* map = &r->histories.derived->map;
-  rws_gather(data, source, map->index, map->rows, width);
+  RWS_TRUSTED_BOUND(map->rows == n && n <= map->index_room, "read_map() returned the rows of the index it filled");
+  RWS_TRUSTED_BOUND(map->source_rows <= RWS_ROW_BUDGET / width, "cache_source() kept the whole column");
+  RWS_TRUSTED_BOUND(RWS_ROOM(source) >= map->source_rows * width, "rws_row_shape() matched the width and read_map() the rows");
+  rws_gather(data, source, map->index, map->rows, width RWS_GHOST(, map->source_rows));
   r->unpolled += map->rows * width;
   rws_reader_poll(r);
 }
@@ -1014,12 +1017,17 @@ size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selecti
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width)
 {
   size_t lines = selection->lines, source_lines = selection->source_lines, across = selection->across;
+  RWS_TRUSTED_BOUND(
+    lines > 0 && lines <= source_lines && source_lines <= RWS_SELECTION_MAX_LINES,
+    "rws_selection_shape() checked both line counts"
+  );
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) lines));
   uint32_t* index = (uint32_t*) INTEGER(numbers);
   if ((selection->mode & ~BY_COLUMNS) == BITMAP) {
     size_t bytes = (source_lines + 7) / 8;
     SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) bytes));
     const uint8_t* bits = RAW(mask);
+    RWS_BOUND(bytes <= (RWS_SELECTION_MAX_LINES + 7) / 8);
     rws_get_bytes(r, RAW(mask), bytes);
     size_t count = 0;
     for (size_t i = 0; i < bytes * 8; i++) {
@@ -1041,13 +1049,20 @@ void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selec
   }
 
   const uint8_t* source = selection->source;
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(source) >= source_lines * across * width,
+    "rws_selection_shape() matched the width and required a whole key"
+  );
   if (selection->mode & BY_COLUMNS) {
     size_t bytes = across * width;
-    for (size_t j = 0; j < lines; j++)
+    for (size_t j = 0; j < lines; j++) {
+      RWS_TRUSTED_BOUND(index[j] < source_lines, "both paths above checked every index against the number of lines");
       memcpy(data + j * bytes, source + index[j] * bytes, bytes);
+    }
   } else {
-    for (size_t j = 0; j < across; j++)
-      rws_gather(data + j * lines * width, source + j * source_lines * width, index, lines, width);
+    for (size_t j = 0; j < across; j++) {
+      rws_gather(data + j * lines * width, source + j * source_lines * width, index, lines, width RWS_GHOST(, source_lines));
+    }
   }
   UNPROTECT(1);
 

@@ -108,8 +108,18 @@ SEXP rws_timestamp_string(int seconds)
   int day = within - y * 365;
   const int* starts = months[y == 3];
   int month = 1;
-  while (day >= starts[month])
+  RWS_BOUND(within == 1460 || day < 365);
+  RWS_TRUSTED_BOUND(
+    starts[12] == (y == 3 ? 366 : 365),
+    "the month table ends with 365 or 366 days, the latter for the last year of the cycle"
+  );
+  RWS_BOUND(day < starts[12]);
+  while (day >= starts[month]) {
+    RWS_BOUND(starts[month] < starts[12]);
+    RWS_TRUSTED_BOUND(month != 12 || starts[month] == starts[12], "the last entry of the month table has not changed");
     month++;
+    RWS_BOUND(month <= 12);
+  }
 
   char s[] = "0000-00-00 00:00:00";
   digits(s, year / 100);
@@ -129,8 +139,12 @@ SEXP rws_date_string(rws_day day)
   if (day.day < 0 || day.day >= starts[12])
     return NULL;
   int month = 1;
-  while (day.day >= starts[month])
+  while (day.day >= starts[month]) {
+    RWS_BOUND(starts[month] < starts[12]);
+    RWS_TRUSTED_BOUND(month != 12 || starts[month] == starts[12], "the last entry of the month table has not changed");
     month++;
+    RWS_BOUND(month <= 12);
+  }
 
   char s[] = "0000-00-00";
   digits(s, day.year / 100);

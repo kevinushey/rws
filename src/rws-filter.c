@@ -2182,6 +2182,7 @@ static const double lattice_scales[LATTICE_MAX_PLACES + 1] = {
   1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9
 };
 
+RWS_TAKES(source, 4)
 static inline uint32_t load32(const uint8_t* source)
 {
   uint32_t value;
@@ -2213,6 +2214,8 @@ static inline size_t lattice_reach(const lattice_strides* strides, unsigned term
 }
 
 /* 'i' is at least the sum of the first 'terms' strides. */
+RWS_TAKES(k, (i + 1) * 4) RWS_TAKES(strides, terms) RWS_REQUIRES(terms <= LATTICE_MAX_STRIDES)
+RWS_REQUIRES(i < RWS_BLOCK_SIZE / 8)
 static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const uint32_t* strides, unsigned terms)
 {
   const uint8_t* at = k + 4 * i;
@@ -2220,15 +2223,18 @@ static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const uint
     return i ? load32(at - 4) : 0;
 
   size_t a = strides[0];
+  RWS_TRUSTED_BOUND(a <= i, "lattice_reach() counts the first stride before the prediction takes it");
   if (terms == 1)
     return load32(at - 4 * a);
 
   size_t b = strides[1];
+  RWS_TRUSTED_BOUND(a + b <= i, "lattice_reach() counts both strides before the prediction takes them");
   uint32_t face = load32(at - 4 * a) + load32(at - 4 * b) - load32(at - 4 * (a + b));
   if (terms == 2)
     return face;
 
   size_t c = strides[2];
+  RWS_TRUSTED_BOUND(a + b + c <= i, "lattice_reach() counts all three strides before the prediction takes them");
   return face + load32(at - 4 * c) - load32(at - 4 * (a + c)) - load32(at - 4 * (b + c)) +
          load32(at - 4 * (a + b + c));
 }
@@ -2768,12 +2774,15 @@ static inline uint32_t lattice_difference(uint32_t code)
  * code is a step of zero. Returns whether there is one.
  */
 RWS_TAKES(codes, 4 * count) RWS_TAKES(k, 4 * count)
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
 static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
 {
   size_t a = strides->count > 1 ? strides->strides[1] : 0;
   size_t b = strides->count > 2 ? strides->strides[2] : 0;
   size_t face = strides->count > 1 ? lattice_reach(strides, 2, count) : count;
   size_t cell = strides->count > 2 ? lattice_reach(strides, 3, count) : count;
+  RWS_TRUSTED_BOUND(face == count || face >= a, "lattice_reach() includes the second stride in a face");
+  RWS_TRUSTED_BOUND(cell == count || cell >= a + b, "lattice_reach() includes the second and third strides in a cell");
 
   uint32_t reserved = 0;
   size_t i = 0;
@@ -2790,6 +2799,7 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
     memcpy(k + 4 * i, &step, 4);
   }
   for (; i < count; i++) {
+    RWS_BOUND(a + b <= i);
     uint32_t code = load32(codes + 4 * i);
     uint32_t before = load32(k + 4 * (i - a)) + load32(k + 4 * (i - b)) - load32(k + 4 * (i - a - b));
     uint32_t step = code == UINT32_MAX ? 0 : before + lattice_difference(code);
@@ -2799,6 +2809,7 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
 
   uint32_t value = 0;
   for (i = 0; i < count; i++) {
+    RWS_BOUND(4 * i + 4 <= count * 4);
     value += load32(k + 4 * i);
     memcpy(k + 4 * i, &value, 4);
   }
@@ -2807,6 +2818,7 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
 
 /* The numbers of a block with any other strides. */
 RWS_TAKES(codes, 4 * count) RWS_TAKES(k, 4 * count) RWS_REQUIRES(strides->count <= LATTICE_MAX_STRIDES)
+RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
 static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
 {
   bool reserved = false;
@@ -3583,6 +3595,8 @@ static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
 
+/* In an unsigned note, the powers from -RWS_SCALE_LIMIT to -1 are the largest integers. */
+RWS_REQUIRES(power <= RWS_SCALE_LIMIT || power >= 0 - RWS_SCALE_LIMIT)
 static double at_scale(int32_t digits, int power)
 {
   return power < 0 ? digits / scale_powers[-power] : digits * scale_powers[power];

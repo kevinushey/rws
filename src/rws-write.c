@@ -4501,7 +4501,7 @@ static RWS_NOINLINE bool plan_model(
     if (i < from || i > to)
       places[i] = (uint8_t) rws_column_at(*order, i);
   }
-  *order = (rws_column_order) { .places = places };
+  *order = (rws_column_order) { .places = places RWS_GHOST(, .length = n) };
   return true;
 }
 

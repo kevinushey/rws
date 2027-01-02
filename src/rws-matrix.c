@@ -581,13 +581,23 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
    for every element. Give each width a loop of its own instead, so that
    every copy is a load and a store. Do not test the width around each
    copy: clang has folded such a test back into the call (#408). */
+RWS_TAKES(out, n * width) RWS_TAKES(source, rows * width) RWS_TAKES(index, n)
 static inline void gather_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
-                                size_t n, unsigned width)
+                                size_t n, unsigned width RWS_GHOST(, size_t rows))
 {
-  for (size_t i = 0; i < n; i++)
+  for (size_t i = 0; i < n; i++) {
+    RWS_TRUSTED_BOUND(
+      index[i] < rows,
+      "read_map(), rws_read_selection(), rws_read_matrix() and read_symbols() checked the indices. "
+      "A writer uses row numbers"
+    );
     memcpy(out + i * width, source + (size_t) index[i] * width, width);
+  }
 }
 
+RWS_TAKES(out, (n - 1) * out_step + width)
+RWS_TAKES(source, (n - 1) * source_step + width)
+RWS_REQUIRES(n > 0)
 static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* source,
                                 size_t source_step, size_t n, unsigned width)
 {
@@ -596,17 +606,21 @@ static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* so
 }
 
 /* out[i] = source[index[i]], for elements of 'width' bytes. */
-void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
+void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width
+                RWS_GHOST(, size_t rows))
 {
   if (width == 8)
-    gather_width(out, source, index, n, 8);
+    gather_width(out, source, index, n, 8 RWS_GHOST(, rows));
   else if (width == 4)
-    gather_width(out, source, index, n, 4);
+    gather_width(out, source, index, n, 4 RWS_GHOST(, rows));
   else
-    gather_width(out, source, index, n, width);
+    gather_width(out, source, index, n, width RWS_GHOST(, rows));
 }
 
 /* n elements of 'width' bytes, at steps of the given number of bytes. */
+RWS_TAKES(out, (n - 1) * out_step + width)
+RWS_TAKES(source, (n - 1) * source_step + width)
+RWS_REQUIRES(n > 0)
 static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, size_t source_step,
                          size_t n, unsigned width)
 {
@@ -700,6 +714,7 @@ static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool em
 /* Only an independent dictionary that made it to the stream takes a slot.
    Both sides own a copy, including when the column holds QR scales. */
 RWS_TAKES(values, count * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
 static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t count, unsigned width)
 {
   size_t bytes = count * width;
@@ -828,6 +843,17 @@ void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width
   w->prediction = saved;
 }
 
+/* Convert a range of matrix elements to bytes. Prove this separately so
+   that the loops need only show where the last element is. */
+RWS_GHOST(
+  RWS_REQUIRES(n <= R_XLEN_T_MAX && width <= 8)
+  RWS_REQUIRES(start + more < n)
+  RWS_ENSURES(start * width + more * width + width <= n * width)
+  static void matrix_span(size_t start, size_t more, size_t n, unsigned width)
+  {
+  }
+)
+
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
@@ -849,6 +875,11 @@ void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_
     for (size_t j = 0; j < columns;) {
       size_t count = columns - j < capacity ? columns - j : capacity;
       rws_get_bytes(r, block, count * width);
+      RWS_BOUND((j + count) * rows <= n);
+      RWS_BOUND(i + j * rows < n);
+      RWS_BOUND((count - 1) * rows < n);
+      RWS_GHOST(matrix_span(i + j * rows, (count - 1) * rows, n, width);)
+      RWS_BOUND((count - 1) * (rows * width) == ((count - 1) * rows) * width);
       copy_strided(data + (i + j * rows) * width, rows * width, block, width, count, width);
       j += count;
     }
@@ -988,7 +1019,7 @@ bool rws_plan_matrix(
   uint8_t* extra = column + rows * 16;
   bool shares = false;
   if (columns == 1) {
-    rws_gather(column, data, (const uint32_t*) order, distinct, width);
+    rws_gather(column, data, (const uint32_t*) order, distinct, width RWS_GHOST(, rows));
     if (w->policy.try_shared_dictionaries)
       slot = find_dictionary(&w->histories, column, distinct, width);
   }
@@ -1017,7 +1048,7 @@ bool rws_plan_matrix(
       slot = -1;
     for (size_t j = 0; j < n && size < literal && size < rival; j += rows) {
       if (columns > 1)
-        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
+        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width RWS_GHOST(, rows));
       size += rws_part_cost(w, column, distinct * width, width);
     }
   }
@@ -1115,7 +1146,7 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   } else {
     bool remembers = columns == 1 && w->policy.try_shared_dictionaries;
     for (size_t j = 0; j < n && (!replayed || remembers); j += rows) {
-      rws_gather(plan->column, data + j * width, (const uint32_t*) plan->order, plan->distinct, width);
+      rws_gather(plan->column, data + j * width, (const uint32_t*) plan->order, plan->distinct, width RWS_GHOST(, rows));
       if (!replayed)
         rws_matrix_blocks(w, plan->column, plan->distinct * width, width);
     }
@@ -1168,15 +1199,26 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
   SEXP scratch = PROTECT(distinct ? Rf_allocVector(RAWSXP, (retained + distinct) * width) : R_NilValue);
   uint8_t* column = distinct ? RAW(scratch) : base->values;
   RWS_TRUSTED_BOUND(
-    !base || (base->count == retained && base->width == width),
-    "reading bytes and making vectors leaves the dictionaries as they are"
+    RWS_ROOM(column) >= retained * width + distinct * width,
+    "column is scratch of exactly that size or all the values of the base dictionary when distinct is zero"
   );
-  if (base && distinct)
+  RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
+  if (base && distinct) {
+    RWS_TRUSTED_BOUND(
+      base->count == retained && base->width == width,
+      "reading bytes and making vectors leaves the dictionaries as they are"
+    );
     memcpy(column, base->values, retained * width);
-  for (size_t j = 0; j < n; j += rows) {
+  }
+  RWS_GHOST(size_t at = 0;)
+  for (size_t j = 0; j < n; j += rows RWS_GHOST(, at++)) {
+    RWS_BOUND(j == at * rows);
+    RWS_BOUND(at == j / rows);
+    RWS_BOUND(at < n / rows);
+    RWS_BOUND(j + rows <= n);
     if (distinct)
       rws_get_bytes(r, column + retained * width, distinct * width);
-    rws_gather(data + j * width, column, (const uint32_t*) index, rows, width);
+    rws_gather(data + j * width, column, (const uint32_t*) index, rows, width RWS_GHOST(, retained + distinct));
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }
@@ -1190,6 +1232,9 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
 /* Compare the proposed transpose or reconstruct it in the final vector.
    Keep both sides of a tile hot without a temporary matrix. Always work
    with the original bytes, including signed zeros and NaN payloads. */
+RWS_TAKES(source, n * width) RWS_TAKES(expected, n * width) RWS_TAKES(out, n * width)
+RWS_REQUIRES(n == rows * columns && n <= R_XLEN_T_MAX)
+RWS_REQUIRES(width == 4 || width == 8)
 static inline bool transpose(
   const uint8_t* source,
   const uint8_t* expected,
@@ -1197,6 +1242,7 @@ static inline bool transpose(
   size_t rows,
   size_t columns,
   unsigned width
+  RWS_GHOST(, size_t n)
 ) {
   const size_t tile = 32;
   for (size_t j = 0; j < columns; j += tile) {
@@ -1204,7 +1250,10 @@ static inline bool transpose(
     for (size_t i = 0; i < rows; i += tile) {
       size_t bottom = i + tile < rows ? i + tile : rows;
       for (size_t col = j; col < right; col++) {
+        RWS_BOUND((col + 1) * rows <= n);
         for (size_t row = i; row < bottom; row++) {
+          RWS_GHOST(matrix_span(row * columns + col, 0, n, width);)
+          RWS_GHOST(matrix_span(col * rows + row, 0, n, width);)
           const uint8_t* value = source + (row * columns + col) * width;
           size_t offset = (col * rows + row) * width;
           if (out)
@@ -1242,8 +1291,8 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 
     /* Many sparse matrices can pass every sample. Bound the cost of
        a miss to one full comparison even in compact mode. */
-    bool equal = width == 4 ? transpose(source, data, NULL, rows, columns, 4) :
-                              transpose(source, data, NULL, rows, columns, 8);
+    bool equal = width == 4 ? transpose(source, data, NULL, rows, columns, 4 RWS_GHOST(, n)) :
+                              transpose(source, data, NULL, rows, columns, 8 RWS_GHOST(, n));
     return equal ? (int) slot : -1;
   }
   return -1;
@@ -1252,7 +1301,7 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width)
 {
   if (width == 4)
-    transpose(source, NULL, out, rows, n / rows, 4);
+    transpose(source, NULL, out, rows, n / rows, 4 RWS_GHOST(, n));
   else
-    transpose(source, NULL, out, rows, n / rows, 8);
+    transpose(source, NULL, out, rows, n / rows, 8 RWS_GHOST(, n));
 }

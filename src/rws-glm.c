@@ -307,10 +307,13 @@ void rws_read_glm(rws_reader* r, double* data, size_t n)
     if (source.kind == RWS_GLM_RESIDUALS) {
       bool integers;
       const void* response = vector_of(rws_fit_part(r), n, &integers);
-      if (integers)
+      if (integers) {
+        RWS_TRUSTED_BOUND(RWS_ROOM(response) >= n * 4, "vector_of() checked the length and found an integer vector");
         source.counts = response;
-      else
+      } else {
+        RWS_TRUSTED_BOUND(RWS_ROOM(response) >= n * 8, "vector_of() checked the length and found a real vector");
         source.response = response;
+      }
     }
     break;
   default:

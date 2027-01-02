@@ -52,7 +52,7 @@ typedef struct linear {
 } linear;
 
 RWS_TAKES(out, count) RWS_TAKES(work, RWS_PRODUCT_WORK + count * p->count)
-RWS_REQUIRES(count <= BAND)
+RWS_REQUIRES(count <= BAND && first + count <= R_XLEN_T_MAX)
 static bool band(
   const linear* p,
   const rws_derived* h,
@@ -69,12 +69,32 @@ static bool band(
       for (size_t i = 0; i < count; i++)
         x[i] = 1;
     } else if (t->kind == STRING || t->kind == SELECTED_STRING) {
+      RWS_GHOST(size_t rows = t->key->rows;)
+      RWS_TRUSTED_BOUND(
+        t->value < t->key->rows && t->key->rows <= RWS_STRING_KEY_ROWS &&
+          t->key->bytes == t->key->rows * sizeof(SEXP),
+        "read_term() and the writer name a row of a whole string key"
+      );
+      RWS_TRUSTED_BOUND(
+        t->kind == STRING ? first + count <= t->key->rows :
+          first + count <= h->map.index_room && h->map.source_rows == t->key->rows,
+        "the key or the map has the length of the prediction, and a selected key matches the map"
+      );
       const SEXP* strings = (const SEXP*) t->key->data;
       for (size_t i = 0; i < count; i++) {
+        RWS_TRUSTED_BOUND(
+          t->kind == STRING || first + count <= h->map.index_room,
+          "a prediction cannot change the row map"
+        );
         size_t row = t->kind == STRING ? first + i : h->map.index[first + i];
+        RWS_TRUSTED_BOUND(row < rows, "read_map() checked every selected row against the source length");
         x[i] = strings[row] == strings[t->value];
       }
     } else if (t->key->width == 4) {
+      RWS_TRUSTED_BOUND(
+        first + count <= t->key->bytes / 4,
+        "read_term() and the writer require a whole integer key as long as the prediction"
+      );
       const int32_t* values = (const int32_t*) t->key->data + first;
       if (t->kind >= CONTRAST) {
         RWS_TRUSTED_BOUND(t->value <= MAX_LEVELS, "read_term() and factor_term() give a contrast no more levels");
@@ -87,14 +107,19 @@ static bool band(
           x[i] = t->kind >= LEVEL ? values[i] == (int32_t) t->value : values[i];
       }
     } else {
+      RWS_TRUSTED_BOUND(
+        first + count <= t->key->bytes / 8,
+        "read_term() and the writer require a whole double key as long as the prediction"
+      );
       memcpy(x, (const double*) t->key->data + first, count * sizeof(double));
     }
   }
 
   rws_product m = {
-    .source = matrix, .width = 8, .rows = count, .terms = p->count,
+    .width = 8, .rows = count, .terms = p->count,
     .columns = 1, .factor = p->beta, .fused = p->fused
   };
+  m.source = matrix;
   return rws_product_rows(&m, 0, count, out, count, work);
 }
 
@@ -143,6 +168,7 @@ static void read_term(rws_reader* r, term* t, size_t n)
   }
 }
 
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
 void rws_read_prediction(rws_reader* r, double* data, size_t n)
 {
   SEXP plan = PROTECT(Rf_allocVector(RAWSXP, sizeof(linear)));
@@ -163,9 +189,11 @@ void rws_read_prediction(rws_reader* r, double* data, size_t n)
     rws_corrupt("missing prediction source");
   rws_get_bytes(r, p->beta, p->count * sizeof(double));
 
+  RWS_GHOST(unsigned columns = p->count;)
   SEXP space = PROTECT(Rf_allocVector(REALSXP, RWS_PRODUCT_WORK + BAND * p->count));
   for (size_t first = 0; first < n; first += BAND) {
     size_t count = n - first < BAND ? n - first : BAND;
+    RWS_TRUSTED_BOUND(p->count == columns, "no band changes the prediction plan");
     RWS_NEED_EXACT(r, band(p, r->histories.derived, first, count, data + first, REAL(space)));
     r->unpolled += count * p->count;
     rws_reader_poll(r);

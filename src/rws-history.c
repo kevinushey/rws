@@ -13,6 +13,10 @@ typedef union copy_header {
   uint64_t aligned[2];
 } copy_header;
 
+RWS_GHOST(enum { COPY_HEADER_BYTES = sizeof(copy_header) };)
+RWS_CONSTANT(COPY_HEADER_BYTES)
+#define COPY_HEADER RWS_TRUSTED_PREFIX(copy, RWS_VALUE(COPY_HEADER_BYTES), "rws_own_copy() returns header + 1")
+
 void* rws_own_copy(size_t bytes)
 {
   copy_header* header = bytes > SIZE_MAX - sizeof(copy_header) ? NULL : malloc(sizeof(copy_header) + bytes);
@@ -24,17 +28,20 @@ void* rws_own_copy(size_t bytes)
   return header + 1;
 }
 
+COPY_HEADER
 void* rws_hold_copy(void* copy)
 {
   ((copy_header*) copy - 1)->copy.holders++;
   return copy;
 }
 
+COPY_HEADER
 size_t rws_copy_bytes(const void* copy)
 {
   return copy != NULL ? ((const copy_header*) copy - 1)->copy.bytes : 0;
 }
 
+COPY_HEADER
 void* rws_shrink_copy(void* copy, size_t bytes)
 {
   if (copy == NULL)
@@ -55,6 +62,7 @@ void* rws_shrink_copy(void* copy, size_t bytes)
   return shorter + 1;
 }
 
+COPY_HEADER
 void rws_drop_copy(void* copy)
 {
   if (copy == NULL)
@@ -64,6 +72,8 @@ void rws_drop_copy(void* copy)
   if (--header->copy.holders == 0)
     free(header);
 }
+
+#undef COPY_HEADER
 
 void rws_share_copies(rws_histories* histories)
 {
@@ -198,7 +208,7 @@ void rws_release_lender(rws_histories* histories, unsigned* lender)
    them the others share that copy. A column key is the first RWS_KEY_ROWS
    rows, and of a longer dictionary stays a copy of its own, as that of a
    longer vector does: see shares_copy() in rws-columns.c. */
-RWS_TAKES(indices, count * 4) RWS_REQUIRES(start + count <= rows)
+RWS_TAKES(indices, count * 4) RWS_REQUIRES(start + count <= rows && rows <= R_XLEN_T_MAX)
 void rws_remember_dictionary_indices(
   rws_histories* histories,
   const void* indices,
@@ -256,7 +266,7 @@ void rws_remember_literal(
     return;
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
-  RWS_TRUSTED_BOUND(rows * width <= size, "a quotient times what it was divided by is no more than what was divided");
+  RWS_BOUND(rows * width <= size);
   if (histories->predict)
     rws_remember_keys(histories, data, rows, width, vector);
   if (histories->transform)
@@ -285,6 +295,7 @@ void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* 
 
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
+  RWS_BOUND(rows * width <= size);
   if (rows >= RWS_KEY_MIN_ROWS)
     rws_cache_column(histories, data, rows, 0, rows, width, false, vector);
 }

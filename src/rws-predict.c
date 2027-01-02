@@ -33,6 +33,7 @@ static inline int32_t whole_number(const uint8_t* bytes)
 /* Fractional doubles are expensive to turn into keys. Keep them if a
    small sample shows repeats (useful for lookup), or at least half the
    sample consists of whole numbers (useful for subtraction). */
+RWS_TAKES(data, count * 8) RWS_REQUIRES(count > 0 && count <= UINT32_MAX)
 static bool useful_key(const uint8_t* data, size_t count)
 {
   unsigned whole = 0;
@@ -88,8 +89,10 @@ static void limit_keys(rws_keys* keys, unsigned slots)
     key->kept = RWS_KEY_ROWS;
     if (key->values) {
       uint16_t* values = realloc(key->values, RWS_KEY_ROWS * sizeof(uint16_t));
-      if (values != NULL)
+      if (values != NULL) {
+        RWS_GHOST(key->values_room = RWS_KEY_ROWS;)
         key->values = values;
+      }
     }
   }
 }
@@ -108,6 +111,8 @@ static void drop_source(rws_histories* histories, rws_keys* key)
    count or a pointer into the original vector, unless it has the codes of
    rows past RWS_KEY_ROWS: a key that is never converted would hold those
    outside what limit_keys() counts. */
+RWS_REQUIRES(length <= SIZE_MAX / 16)
+RWS_ENSURES(result->length == length && result->width == 0)
 static rws_keys* next_key(rws_histories* histories, size_t length)
 {
   rws_key_history* history = &histories->lookup;
@@ -128,18 +133,20 @@ static rws_keys* next_key(rws_histories* histories, size_t length)
 
 /* Room for the codes of the rows that a key keeps. */
 RWS_PRESERVES(key, source) RWS_PRESERVES(key, width) RWS_PRESERVES(key, length) RWS_PRESERVES(key, kept)
-RWS_PRESERVES(key, source_room)
+RWS_PRESERVES(key, source_room) RWS_ENSURES(key->values_room == key->kept)
 static void reserve_keys(rws_histories* histories, rws_keys* key)
 {
   uint16_t* values = realloc(key->values, key->kept * sizeof(uint16_t));
   if (values == NULL)
     rws_no_memory("rws: cannot allocate prediction keys");
+  RWS_GHOST(key->values_room = key->kept;)
   key->values = values;
   if (histories->stats)
     histories->stats->values[RWS_STAT_predict_key_rows] += key->kept;
 }
 
 /* The sample and the full conversion must use the same 16-bit codes. */
+RWS_TAKES(data, 4 * (i + 1)) RWS_REQUIRES(i < SIZE_MAX / 16)
 static inline uint16_t integer_key(const uint8_t* data, size_t i)
 {
   uint16_t value;
@@ -152,6 +159,7 @@ static inline uint16_t integer_key(const uint8_t* data, size_t i)
    mixes whole numbers, fractions and NA has no branch to mispredict.
    Compute both codes, select one, and compare bits as integers: memcmp()
    makes clang store and reload through the stack. */
+RWS_TAKES(data, 8 * (i + 1)) RWS_REQUIRES(i < SIZE_MAX / 16)
 static inline uint16_t double_key(const uint8_t* data, size_t i)
 {
   uint64_t bits;
@@ -188,6 +196,8 @@ static inline bool keeps(const rws_keys* key, size_t rows, size_t end)
 #define CODE_GROUP 256
 
 /* The codes of 'n' elements of 'width' bytes from row 'start'. */
+RWS_TAKES(source, (start + n) * width) RWS_TAKES(codes, n)
+RWS_REQUIRES(start + n <= SIZE_MAX / 16 && (width == 4 || width == 8))
 static inline void make_codes(const uint8_t* source, unsigned width, size_t start, size_t n, uint16_t* codes)
 {
   if (width == 4) {
@@ -199,8 +209,11 @@ static inline void make_codes(const uint8_t* source, unsigned width, size_t star
   }
 }
 
+RWS_TAKES(codes, n) RWS_REQUIRES(start + n <= key->kept && key->source != 0)
 static void make_all_codes(const rws_keys* key, size_t start, size_t n, uint16_t* codes)
 {
+  RWS_BOUND(key->width == 4 || key->width == 8);
+  RWS_BOUND((start + n) * key->width <= key->source_room);
   size_t i = 0;
   for (; i + CODE_GROUP <= n; i += CODE_GROUP)
     make_codes(key->source, key->width, start + i, CODE_GROUP, codes + i);
@@ -212,6 +225,10 @@ static void make_all_codes(const rws_keys* key, size_t start, size_t n, uint16_t
 static void materialize_keys(rws_histories* histories, rws_keys* key)
 {
   reserve_keys(histories, key);
+  RWS_TRUSTED_BOUND(
+    key->source != NULL,
+    "only a key with a source, the vector or a shared copy, needs its codes made"
+  );
   make_all_codes(key, 0, key->kept, key->values);
   drop_source(histories, key);
 }
@@ -236,6 +253,7 @@ void rws_unshare_indices(rws_histories* histories, const void* copy)
   }
 }
 
+RWS_REQUIRES(rows <= SIZE_MAX / 16)
 void rws_remember_keys(
   rws_histories* histories,
   const void* data,
@@ -248,6 +266,10 @@ void rws_remember_keys(
 
   rws_key_history* history = &histories->lookup;
   rws_keys* key = next_key(histories, rows);
+  RWS_TRUSTED_BOUND(
+    key->kept > 0 && key->kept <= UINT32_MAX,
+    "limit_keys() kept all the rows within the extra budget, or the first RWS_KEY_ROWS"
+  );
   if (history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, key->kept)))) {
     key->kept = 0;
     return;
@@ -274,6 +296,7 @@ void rws_remember_keys(
 /* Dictionary ids arrive in a reusable block buffer. Convert each piece
    before the buffer changes or R converts any labels, unless the context
    keys have copied it already. */
+RWS_REQUIRES(start + count <= rows && rows <= R_XLEN_T_MAX)
 void rws_remember_indices(
   rws_histories* histories,
   const void* data,
@@ -295,19 +318,24 @@ void rws_remember_indices(
     return;
   if (start == 0 && copy != NULL) {
     RWS_BOUND(key->length == rows && before == 0);
-    RWS_GHOST(key->source_room = rows * sizeof(uint32_t);)
     free(key->values);
     key->values = NULL;
-    key->shared = rws_hold_copy(copy);
-    key->source = key->shared;
+    void* shared = rws_hold_copy(copy);
+    RWS_TRUSTED_BOUND(key->length == rows, "free() and rws_hold_copy() do not change the key just initialized");
+    RWS_GHOST(key->source_room = rows * sizeof(uint32_t);)
+    key->shared = shared;
+    key->source = shared;
     key->width = sizeof(uint32_t);
   } else if (start == 0) {
+    RWS_BOUND(key->kept <= rows);
     reserve_keys(histories, key);
   }
   if (count > limit - start)
     count = limit - start;
-  if (copy == NULL)
+  if (copy == NULL) {
+    RWS_TRUSTED_BOUND(start == 0 || limit <= key->values_room, "the first piece reserved the codes of the whole key");
     make_codes(data, sizeof(uint32_t), 0, count, key->values + start);
+  }
   if (start + count == limit)
     key->rows = rows;
 }
@@ -356,13 +384,19 @@ typedef struct prediction {
 
 /* Each slot predicts the last value that used it. Collisions need no
    special treatment: the reader makes exactly the same prediction. */
-static inline uint32_t slot(const uint16_t* const* keys, size_t i)
+static inline uint32_t slot(const uint16_t* const* keys, size_t i RWS_GHOST(, size_t count))
 {
-  uint32_t value = keys[0][i];
-  if (keys[1] != NULL)
-    value = value * KEY_FACTOR + keys[1][i];
-  if (keys[2] != NULL)
-    value = value * KEY_FACTOR + keys[2][i];
+  const uint16_t *a = keys[0], *b = keys[1], *c = keys[2];
+  RWS_TRUSTED_BOUND(RWS_ROOM(a) / sizeof(uint16_t) >= count, "resolve() gave the first key codes for the whole block");
+  uint32_t value = a[i];
+  if (b != NULL) {
+    RWS_TRUSTED_BOUND(RWS_ROOM(b) / sizeof(uint16_t) >= count, "resolve() required the same of the second key");
+    value = value * KEY_FACTOR + b[i];
+  }
+  if (c != NULL) {
+    RWS_TRUSTED_BOUND(RWS_ROOM(c) / sizeof(uint16_t) >= count, "resolve() required the same of the third key");
+    value = value * KEY_FACTOR + c[i];
+  }
   return (value * SLOT_FACTOR) >> (32 - RWS_LOOKUP_BITS);
 }
 
@@ -544,10 +578,14 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
    it as its key 'j': its own, or made here from its elements. Few keys
    predict a block, and those seldom all of a column, so nothing keeps
    codes that a later block could use (#781). */
+RWS_REQUIRES(start + count <= key->kept && count <= BLOCK_ROWS && j < BLOCK_KEYS)
+RWS_RETURNS(count)
 static const uint16_t* block_codes(rws_key_history* history, const rws_keys* key, unsigned j, size_t start, size_t count)
 {
-  if (!key->source)
+  if (!key->source) {
+    RWS_TRUSTED_BOUND(key->kept <= key->values_room, "the completed key has its own codes once the source is gone");
     return key->values + start;
+  }
 
   if (history->codes == NULL) {
     history->codes = malloc(BLOCK_KEYS * BLOCK_ROWS * sizeof(uint16_t));
@@ -560,6 +598,7 @@ static const uint16_t* block_codes(rws_key_history* history, const rws_keys* key
 }
 
 /* Resolve all indices and bounds before using any column. */
+RWS_TAKES(keys, BLOCK_KEYS) RWS_REQUIRES(count <= BLOCK_ROWS)
 static void resolve(rws_histories* histories, const prediction* p, size_t count, const uint16_t** keys)
 {
   size_t start = p->parameter;
@@ -595,7 +634,7 @@ static inline void lookup(
   RWS_EACH_BELOW(last, count + 1);
   memset(last, 0, SLOTS * sizeof(*last));
   for (size_t i = 0; i < count; i++) {
-    uint32_t at = slot(keys, i);
+    uint32_t at = slot(keys, i RWS_GHOST(, count));
     uint32_t prev = last[at];
     uint64_t value = word(data, i, width);
     if (prev)
@@ -1238,7 +1277,10 @@ static inline void decode_codes(
     if (code != UINT32_MAX) {
       uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
       if (method == DIFFERENCE) {
-        scaled += (uint32_t) keys[0][i] - keys[1][i];
+        const uint16_t *a = keys[0], *b = keys[1];
+        RWS_TRUSTED_BOUND(RWS_ROOM(a) / sizeof(uint16_t) >= count, "resolve() required a whole block of codes for each key");
+        RWS_TRUSTED_BOUND(RWS_ROOM(b) / sizeof(uint16_t) >= count, "a difference requires the second key too");
+        scaled += (uint32_t) a[i] - b[i];
       } else if (method == ADJACENT || method == RWS_DECIMAL_PREDICTION) {
         scaled += previous;
         previous = scaled;
