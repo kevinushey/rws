@@ -1957,7 +1957,6 @@ static void* scratch_slice(const qr_layout* layout, size_t used, size_t bytes)
 }
 
 RWS_RETURNS(count * size) RWS_RETURNS_NEW
-RWS_REQUIRES(count <= R_XLEN_T_MAX && size <= 8)
 static void* carve(qr_layout* layout, size_t count, size_t size)
 {
   size_t used = layout->used;
@@ -2014,7 +2013,6 @@ static size_t work_layout(qr_work* work, uint8_t* base, size_t room, bool search
   work->target = carve(&layout, settle, sizeof(double));
   size_t most = 0;
   for (unsigned j = 0; work->model != NULL && j < work->model->count; j++) {
-    RWS_BOUND(most <= RWS_QR_LEVELS);
     size_t levels = work->model->polynomial[j] ? work->model->levels[j] : 0;
     work->contrasts.values[j] = carve(&layout, levels * levels, sizeof(double));
     most = levels > most ? levels : most;
@@ -2558,7 +2556,6 @@ KEEPS_SHAPE
 static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
-  RWS_BOUND(n <= SAMPLE_ROWS + RWS_QR_MAX_COLUMNS);
   const double* stored = work->sampled + k * n;
 
   /* The factorization is the costly part of a trial, and one serves every
@@ -2749,7 +2746,6 @@ KEEPS_SHAPE
 static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
 {
   size_t n = work->n_sample;
-  RWS_BOUND(n <= SAMPLE_ROWS + RWS_QR_MAX_COLUMNS && k < work->columns);
   if (work->model == NULL || plan->scaled || work->diagonal.count[plan->fused] < k || work->below < 2 * n)
     return false;
 

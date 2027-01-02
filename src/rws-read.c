@@ -1000,7 +1000,7 @@ RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_MATRIX) || width == 4 || widt
 RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_CONTEXT) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_ROW_MAP) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8)
-RWS_REQUIRES(width <= 16) RWS_REQUIRES(n <= 4503599627370496)
+RWS_REQUIRES(width <= 16) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static void read_atomic_data(
   rws_reader* r,
   const atomic_shape* shape,
