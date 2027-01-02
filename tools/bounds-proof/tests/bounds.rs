@@ -292,6 +292,16 @@ fn rounded_shifts() {
     assert_eq!(left, BTreeSet::from([2, 5]));
 }
 
+// A product divided by a constant is bounded by one factor where the
+// other is at most the constant. The near misses have a factor one
+// more than that, or twice as much, and ask for less of what may be 0.
+#[test]
+fn quotients_of_products() {
+    let asked = FxHashSet::from_iter(1..=7);
+    let left = left_in(include_str!("fixtures/quotients.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 4, 6]));
+}
+
 fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {
     let mut count = 0;
     let mut errors = vec![];

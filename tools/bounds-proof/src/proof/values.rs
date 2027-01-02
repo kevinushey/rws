@@ -268,6 +268,15 @@ impl<'a> Proof<'a> {
         .then_some(base)
     }
 
+    // Whether a bound of a register holds where it is set, with a
+    // little work of its own: the proof that asked keeps what it has.
+    fn bounded(&mut self, goal: &Poly, home: &'a str) -> bool {
+        let work = std::mem::replace(&mut self.work, 32);
+        let answer = self.holds(goal, home, 1);
+        self.work = work;
+        answer
+    }
+
     fn bounds(&mut self, r: &'a str) -> Rows {
         let c = self.code;
         let itself = var(c.atom(r));
@@ -332,8 +341,32 @@ impl<'a> Proof<'a> {
                 };
                 if let Some(by) = by {
                     let whole = itself.times(&by);
-                    out.push(of(0).minus(&whole));
-                    out.push(whole.plus(&by).offset(-1).minus(&of(0)));
+                    let divided = of(0);
+                    out.push(divided.minus(&whole));
+                    out.push(whole.plus(&by).offset(-1).minus(&divided));
+                    // A product of x and y divided by a constant c. The
+                    // register is x * y at most, as a wrap only takes
+                    // from it, and y is not negative: so x <= c - 1 gives
+                    // c * quotient <= x * y <= (c - 1) * y, and x <= c
+                    // gives quotient <= y. Rows of the solver do not
+                    // multiply a bound of x by y - 8, say.
+                    let product = c.defs.get(p[0]).filter(|m| m.op == "mul" && m.bits == bits);
+                    if let (Some(n), Some(mul)) = (by.value().cloned(), product) {
+                        let x = self.value(mul.args[0], bits, 0);
+                        let y = self.value(mul.args[1], bits, 0);
+                        let plain = x.value().is_none() && y.value().is_none();
+                        if plain {
+                            let home = c.home[r];
+                            for (x, y) in [(&x, &y), (&y, &x)] {
+                                let below = by.minus(x).offset(-1);
+                                if self.bounded(&below, home) {
+                                    out.push(y.scale(&(&n - &Int::ONE)).minus(&whole));
+                                } else if self.bounded(&below.offset(1), home) {
+                                    out.push(y.minus(&itself));
+                                }
+                            }
+                        }
+                    }
                 } else {
                     out.push(of(0).minus(&itself));
                     // With a variable shift, shifting all ones by the
