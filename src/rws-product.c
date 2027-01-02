@@ -82,7 +82,7 @@ static const rws_source* read_key(rws_reader* r, const char* error)
   return &h->keys[slot];
 }
 
-size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
+size_t rws_product_shape(rws_reader* r, rws_product* shape, unsigned* header)
 {
   uint64_t rows = rws_get_varint(r);
   uint64_t columns = rws_get_varint(r);
@@ -102,15 +102,18 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
 
   RWS_BOUND(rows <= RWS_DERIVED_BUDGET / 4 && terms <= RWS_DERIVED_BUDGET / 4);
   RWS_BOUND(source->rows == rows * terms);
-  shape->flags = flags;
-  shape->product = (rws_product) {
-    .width = source->width,
+  RWS_BOUND(source->bytes == rows * terms * source->width);
+  const uint8_t* data = source->data;
+  unsigned width = source->width;
+  RWS_BOUND(RWS_ROOM(data) >= rows * terms * width);
+  rws_product product = {
+    .width = width,
     .rows = (size_t) rows,
     .terms = (size_t) terms,
     .columns = (size_t) columns,
     .fused = (flags & RWS_PRODUCT_FUSED) != 0
   };
-  shape->product.source = source->data;
+  product.source = data;
 
   const double* factor = NULL;
   if (flags & RWS_PRODUCT_FACTOR_KEY) {
@@ -121,24 +124,24 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
   }
 
   RWS_GHOST(if (factor != NULL) { RWS_BOUND(RWS_ROOM(factor) / 8 >= terms * columns); })
-  shape->product.factor = factor;
+  product.factor = factor;
+  *shape = product;
+  *header = flags;
   return (size_t) (rows * columns);
 }
 
-void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape RWS_GHOST(, size_t n))
+void rws_read_product(rws_reader* r, double* data, const rws_product* shape, unsigned flags RWS_GHOST(, size_t n))
 {
-  rws_product m = shape->product;
-  unsigned flags = shape->flags;
-  size_t rows = m.rows, columns = m.columns, terms = m.terms;
-
-  RWS_TRUSTED_BOUND(
-    columns > 0 && columns <= RWS_PRODUCT_MAX_COLUMNS && rows <= R_XLEN_T_MAX / columns && rows * columns == n,
-    "rws_product_shape_of() checked these dimensions and returned their product"
-  );
-  RWS_TRUSTED_BOUND(
-    terms <= RWS_DERIVED_BUDGET / 4,
-    "each term is at least one integer of a key that whole_key() required to be complete"
-  );
+  size_t rows = shape->rows, columns = shape->columns, terms = shape->terms;
+  rws_product m = {
+    .width = shape->width,
+    .rows = rows,
+    .columns = columns,
+    .terms = terms,
+    .fused = shape->fused
+  };
+  m.source = shape->source;
+  m.factor = shape->factor;
 
   /* the terms that the product carries, and the working space */
   size_t carried = (flags & RWS_PRODUCT_FACTOR_KEY ? 0 : terms * columns) +

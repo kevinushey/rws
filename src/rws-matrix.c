@@ -17,6 +17,7 @@
  * column. The reader needs one index array and one column.
  */
 RWS_ENSURES_IF_TRUE(rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS && columns >= 1)
+RWS_ENSURES_IF_TRUE(rows * columns <= RWS_MATRIX_MAX_BYTES)
 static bool valid_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS &&
@@ -637,6 +638,7 @@ static void copy_strided(uint8_t* out, size_t out_step, const uint8_t* source, s
    at most RWS_BLOCK_SIZE bytes, keeping one block of scratch space
    regardless of row length. Only the original vector participates in
    prediction histories. */
+RWS_ENSURES_IF_TRUE(rows > 0 && rows <= RWS_WIDE_MAX_ROWS)
 static bool wide_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= 2 && rows <= RWS_WIDE_MAX_ROWS && columns &&
@@ -854,14 +856,15 @@ RWS_GHOST(
   }
 )
 
-size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
+size_t rws_wide_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
   if (!wide_shape(nr, nc, width) ||
       (nr > RWS_WIDE_FEW_ROWS && !rws_has_feature(r->block_versions, RWS_VERSION_WIDE_ROWS)))
     rws_corrupt("invalid wide matrix dimensions");
-  *rows = (size_t) nr;
+  shape->rows = (size_t) nr;
+  shape->columns = (size_t) nc;
   return (size_t) (nr * nc);
 }
 
@@ -1171,12 +1174,20 @@ size_t rws_matrix_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned wi
       (nc == 1 && !rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_COLUMN)))
     rws_corrupt("invalid matrix row counts");
   shape->rows = (size_t) nr;
+  shape->columns = (size_t) nc;
   shape->distinct = (size_t) count;
   return (size_t) (nr * nc);
 }
 
-void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct)
-{
+void rws_read_matrix(
+  rws_reader* r,
+  uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t columns,
+  size_t distinct
+) {
   bool shared = distinct == 0;
   uint8_t* previous = NULL;
   size_t retained = 0;
@@ -1208,11 +1219,8 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     PROTECT(R_NilValue);
   }
   RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
-  RWS_GHOST(size_t at = 0;)
-  for (size_t j = 0; j < n; j += rows RWS_GHOST(, at++)) {
-    RWS_BOUND(j == at * rows);
-    RWS_BOUND(at == j / rows);
-    RWS_BOUND(at < n / rows);
+  for (size_t k = 0, j = 0; k < columns; k++, j += rows) {
+    RWS_BOUND(j == k * rows);
     RWS_BOUND(j + rows <= n);
     if (distinct)
       rws_get_bytes(r, column + retained * width, distinct * width);

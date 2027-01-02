@@ -879,245 +879,9 @@ static void finish_strings(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 
 /* ---- vectors ---- */
 
-typedef struct atomic_shape {
-  RWS_GHOST(unsigned width RWS_FIXED;)
-  rws_layout layout
-    RWS_WHERE(layout < RWS_VALUE(RWS_LAYOUT_TRANSPOSE) || width == 4 || width == 8)
-    RWS_WHERE(layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8);
-  size_t rows; /* wide matrices, QR replays and transposes */
-  union {
-    rws_matrix_dimensions matrix;
-    const rws_payload* source;
-    const rws_source* mapped;
-    const rws_mask* mask;
-    rws_selection selection;
-    rws_product_shape product;
-    rws_context_plan coded;
-  } as;
-} atomic_shape;
-
-RWS_CONSTANT(RWS_LAYOUT_TRANSPOSE)
-RWS_CONSTANT(RWS_LAYOUT_QR)
 RWS_CONSTANT(RWS_LGL)
 RWS_CONSTANT(RWS_INT)
 RWS_CONSTANT(RWS_REAL)
-
-/* Resolve the length or layout marker before allocating the vector.
-   With no marker the layout stays literal. */
-RWS_REQUIRES(kind < RWS_VALUE(RWS_LGL) || kind > RWS_VALUE(RWS_REAL) || width == 4 || width == 8)
-RWS_REQUIRES(kind != RWS_VALUE(RWS_REAL) || width == 8)
-RWS_REQUIRES(shape->width == width)
-static uint64_t read_atomic_shape(
-  rws_reader* r,
-  uint64_t length,
-  uint8_t kind,
-  unsigned width,
-  atomic_shape* shape
-) {
-  bool numeric = kind == RWS_INT || kind == RWS_REAL;
-  switch (length) {
-  case RWS_CONTEXT_MARKER:
-    if (kind < RWS_LGL || kind > RWS_REAL)
-      rws_corrupt("invalid coded column");
-    shape->layout = RWS_LAYOUT_CONTEXT;
-    return rws_context_shape(r, &shape->as.coded, kind);
-  case RWS_SELECTION_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
-      rws_corrupt("invalid matrix selection");
-    shape->layout = RWS_LAYOUT_SELECTION;
-    return rws_selection_shape(r, width, &shape->as.selection);
-  case RWS_ROW_MAP_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_MAPS) || !numeric)
-      rws_corrupt("invalid row map");
-    shape->layout = RWS_LAYOUT_ROW_MAP;
-    return rws_row_shape(r, width, &shape->as.mapped);
-  case RWS_MASK_MARKER:
-    length = rws_mask_shape(r, kind, &shape->as.mask);
-    shape->layout = RWS_LAYOUT_MASK;
-    return length;
-  case RWS_WIDE_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_WIDE) || !numeric)
-      rws_corrupt("invalid wide matrix");
-    shape->layout = RWS_LAYOUT_WIDE;
-    return rws_wide_shape(r, &shape->rows, width);
-  case RWS_MATRIX_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) || !numeric)
-      rws_corrupt("invalid matrix row dictionary");
-    shape->layout = RWS_LAYOUT_MATRIX;
-    return rws_matrix_shape(r, &shape->as.matrix, width);
-  case RWS_QR_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_QR) || kind != RWS_REAL)
-      rws_corrupt("invalid QR matrix");
-    shape->layout = RWS_LAYOUT_QR;
-    return rws_qr_shape(r, &shape->rows);
-  case RWS_FIT_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_FIT) || kind != RWS_REAL)
-      rws_corrupt("invalid fit vector");
-    shape->layout = RWS_LAYOUT_FIT;
-    {
-      /* a step at least, and more elements than steps: a vector of none
-         would be read without what says how to replay it */
-      uint64_t n = rws_get_varint(r);
-      if (n < 2)
-        rws_corrupt("invalid fit vector");
-      return n;
-    }
-  case RWS_GLM_MARKER:
-    if (kind != RWS_REAL)
-      rws_corrupt("invalid glm vector");
-    shape->layout = RWS_LAYOUT_GLM;
-    return rws_glm_shape(r);
-  case RWS_PREDICTION_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
-      rws_corrupt("invalid linear prediction");
-    length = rws_get_varint(r);
-    if (length < RWS_KEY_MIN_ROWS || length > RWS_PREDICTION_MAX_ROWS)
-      rws_corrupt("invalid linear prediction length");
-    shape->layout = RWS_LAYOUT_PREDICTION;
-    return length;
-  case RWS_PRODUCT_MARKER:
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
-      rws_corrupt("invalid matrix product");
-    shape->layout = RWS_LAYOUT_PRODUCT;
-    return rws_product_shape_of(r, &shape->as.product);
-  case RWS_PAYLOAD_MARKER:
-  case RWS_TRANSPOSE_MARKER: {
-    const rws_payloads* cache = &r->histories.payloads;
-    if (!cache->enabled)
-      break;
-    bool transposed = length == RWS_TRANSPOSE_MARKER;
-    if (transposed) {
-      if (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric)
-        rws_corrupt("invalid transpose reference");
-      shape->layout = RWS_LAYOUT_TRANSPOSE;
-    } else {
-      shape->layout = RWS_LAYOUT_REFERENCE;
-    }
-    unsigned slot = rws_get_u8(r);
-    if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
-      rws_corrupt("invalid payload reference");
-    shape->as.source = &cache->slots[slot];
-    length = shape->as.source->size / width;
-    if (transposed) {
-      uint64_t count = rws_get_varint(r);
-      if (count < 2 || count > length / 2 || length % count)
-        rws_corrupt("invalid transpose dimensions");
-      shape->rows = (size_t) count;
-    }
-    return length;
-  }
-  }
-  return length;
-}
-
-/* Row maps and payload references have their own history rules. Every
-   other nonempty layout contributes one literal in original order. */
-RWS_TAKES(data, n * width) RWS_REQUIRES(n > 0)
-RWS_REQUIRES(shape->layout < RWS_VALUE(RWS_LAYOUT_TRANSPOSE) || width == 4 || width == 8)
-RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_LGL) || width == 4)
-RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_INT) || width == 4)
-RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_REAL) || width == 8)
-RWS_REQUIRES(shape->layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8)
-RWS_REQUIRES(width <= 16) RWS_REQUIRES(n <= R_XLEN_T_MAX)
-static void read_atomic_data(
-  rws_reader* r,
-  const atomic_shape* shape,
-  SEXP x,
-  uint8_t tag,
-  void* data,
-  size_t n,
-  unsigned width
-) {
-  size_t size = n * width;
-  uint8_t kind = tag & RWS_KIND_MASK;
-  switch (shape->layout) {
-  case RWS_LAYOUT_ROW_MAP:
-    rws_read_rows(r, data, shape->as.mapped, n, width);
-    if (rws_has_feature(r->block_versions, RWS_VERSION_MAPPED_KEYS))
-      rws_cache_mapped(&r->histories, data, n, width, x);
-    return;
-  case RWS_LAYOUT_REFERENCE:
-  case RWS_LAYOUT_TRANSPOSE:
-    RWS_TRUSTED_BOUND(
-      size <= shape->as.source->size,
-      "read_atomic_shape() made the length the whole elements that the source has"
-    );
-    RWS_TRUSTED_BOUND(
-      shape->layout != RWS_LAYOUT_TRANSPOSE || (shape->rows >= 2 && n % shape->rows == 0),
-      "read_atomic_shape() takes two rows or more, and only as many as divide the length"
-    );
-    if (shape->layout == RWS_LAYOUT_TRANSPOSE)
-      rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
-    else
-      memcpy(data, shape->as.source->data, size);
-    rws_remember_reference(&r->histories, kind, data, size, x);
-    r->unpolled += size;
-    rws_reader_poll(r);
-    return;
-  case RWS_LAYOUT_SELECTION:
-    RWS_TRUSTED_BOUND(
-      shape->as.selection.lines <= RWS_SELECTION_MAX_LINES &&
-        shape->as.selection.across <= RWS_DERIVED_BUDGET / 4 &&
-        shape->as.selection.lines * shape->as.selection.across == n,
-      "rws_selection_shape() divided a whole key into these lines and returned the length of the selection"
-    );
-    rws_read_selection(r, data, &shape->as.selection, width);
-    break;
-  case RWS_LAYOUT_MASK:
-    rws_read_masked(r, data, shape->as.mask, width RWS_GHOST(, n));
-    break;
-  case RWS_LAYOUT_QR:
-    RWS_TRUSTED_BOUND(
-      shape->rows > 0 && n / shape->rows >= 1 && n / shape->rows <= RWS_QR_MAX_COLUMNS && n / shape->rows < shape->rows,
-      "rws_qr_shape() took rows and columns that are so, and the length is their product"
-    );
-    rws_read_qr(r, data, n, shape->rows);
-    break;
-  case RWS_LAYOUT_FIT:
-    rws_read_fit(r, data, n);
-    break;
-  case RWS_LAYOUT_GLM:
-    rws_read_glm(r, data, n);
-    break;
-  case RWS_LAYOUT_PREDICTION:
-    rws_read_prediction(r, data, n);
-    break;
-  case RWS_LAYOUT_PRODUCT:
-    rws_read_product(r, data, &shape->as.product RWS_GHOST(, n));
-    break;
-  case RWS_LAYOUT_WIDE:
-    RWS_TRUSTED_BOUND(
-      shape->rows > 0 && shape->rows <= RWS_WIDE_MAX_ROWS,
-      "rws_wide_shape() checked the dimensions with wide_shape()"
-    );
-    rws_read_wide(r, data, n, width, shape->rows);
-    break;
-  case RWS_LAYOUT_MATRIX: {
-    const rws_matrix_dimensions* m = &shape->as.matrix;
-    RWS_TRUSTED_BOUND(
-      m->rows >= RWS_MATRIX_MIN_ROWS && m->rows <= RWS_MATRIX_MAX_ROWS &&
-        m->distinct <= m->rows && n <= RWS_MATRIX_MAX_BYTES && n % m->rows == 0,
-      "rws_matrix_shape() checked the rows and distinct count and returned the product of the dimensions"
-    );
-    rws_read_matrix(r, data, n, width, m->rows, m->distinct);
-    break;
-  }
-  case RWS_LAYOUT_CONTEXT:
-  case RWS_LAYOUT_LITERAL:
-    RWS_TRUSTED_BOUND(
-      shape->layout != RWS_LAYOUT_CONTEXT || shape->as.coded.rows == n,
-      "rws_context_shape() returned these rows, which are the length"
-    );
-    if (shape->layout == RWS_LAYOUT_CONTEXT)
-      rws_read_contexts(r, &shape->as.coded, data, width);
-    else
-      rws_get_bytes(r, data, size);
-    if (rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS))
-      rws_remember_mask(r, data, n, kind);
-    break;
-  }
-  rws_remember_literal(&r->histories, tag, data, size, 0, 0, 0, x);
-}
 
 /*
  * Call this ahead of allocating 'n' elements of 'size' bytes each, with
@@ -1131,79 +895,295 @@ static void check_large(rws_reader* r, R_xlen_t n, size_t size)
     rws_reader_check_ahead(r);
 }
 
-RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || type == RAWSXP)
-RWS_REQUIRES(type != LGLSXP || width == 4) RWS_REQUIRES(type != INTSXP || width == 4)
-RWS_REQUIRES(type != REALSXP || width == 8) RWS_REQUIRES(type != CPLXSXP || width == 16)
-RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || width == 1)
-RWS_REQUIRES(type == LGLSXP || type >= INTSXP) RWS_REQUIRES(type <= CPLXSXP || width == 1)
-RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_LGL) || width == 4)
-RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_INT) || width == 4)
-RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_REAL) || width == 8)
-RWS_REQUIRES(width <= 16)
-static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
+typedef struct atomic_result {
+  uint8_t tag RWS_FIXED;
+  SEXPTYPE type RWS_FIXED;
+  unsigned width RWS_FIXED RWS_AT_MOST(16)
+    RWS_WHERE(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || type == RAWSXP)
+    RWS_WHERE(type != LGLSXP || width == 4) RWS_WHERE(type != INTSXP || width == 4)
+    RWS_WHERE(type != REALSXP || width == 8) RWS_WHERE(type != CPLXSXP || width == 16)
+    RWS_WHERE(type == LGLSXP || type >= INTSXP) RWS_WHERE(type <= CPLXSXP || width == 1)
+    RWS_WHERE((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_LGL) || width == 4)
+    RWS_WHERE((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_INT) || width == 4)
+    RWS_WHERE((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_REAL) || width == 8);
+  size_t length RWS_AT_MOST(R_XLEN_T_MAX);
+  void* data RWS_HAS(length * width);
+  SEXP x;
+  R_xlen_t id;
+} atomic_result;
+
+/* Allocate and protect the vector after reading the dimensions of its
+   layout. read_atomic() releases it once its histories are complete. */
+RWS_RETURNS(length * v->width) RWS_ENSURES(length <= R_XLEN_T_MAX)
+static void* allocate_atomic(rws_reader* r, atomic_result* v, uint64_t length, bool literal)
 {
-  uint64_t length = rws_get_varint(r);
-  if (length == RWS_ROW_PIN_MARKER) {
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
-      rws_corrupt("invalid row pin");
-    rws_read_pins(r);
-    length = rws_get_varint(r);
-  }
-  int protected = 1;
-  if (length == RWS_RECYCLED_MARKER) {
-    if (!rws_has_feature(r->block_versions, RWS_VERSION_RECYCLED) || type != REALSXP)
-      rws_corrupt("invalid recycled table");
-    PROTECT(rws_read_recycled(r, &length));
-    protected++;
-  }
-  uint8_t kind = tag & RWS_KIND_MASK;
-  RWS_GHOST(size_t context_width = 4 * (kind == RWS_LGL || kind == RWS_INT) + 8 * (kind == RWS_REAL);)
-  RWS_BOUND(context_width <= width);
-  atomic_shape shape;
-  shape.layout = RWS_LAYOUT_LITERAL;
-  RWS_GHOST(shape.width = width;)
-  length = read_atomic_shape(r, length, kind, width, &shape);
-  R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
-                                                    rws_check_count(r, length, width);
+  unsigned width = v->width;
+  SEXPTYPE type = v->type;
+  R_xlen_t n = literal ? rws_claim_count(r, length, width) : rws_check_count(r, length, width);
+  RWS_BOUND((uint64_t) n == length);
   check_large(r, n, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
-  R_xlen_t id = begin(r, x, tag);
+  v->x = x;
+  v->id = begin(r, x, v->tag);
 
   void* data;
   switch (type) {
   case LGLSXP:
     data = LOGICAL(x);
-    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   case INTSXP:
     data = INTEGER(x);
-    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   case REALSXP:
     data = REAL(x);
-    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   case CPLXSXP:
     data = COMPLEX(x);
-    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   default:
-    data = RAW(x);
     RWS_BOUND(type > CPLXSXP);
     RWS_BOUND(width == 1);
-    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
+    data = RAW(x);
+    break;
+  }
+  v->length = (size_t) n;
+  v->data = data;
+  return data;
+}
+
+static void remember_atomic(rws_reader* r, const atomic_result* v, bool remember, bool mask)
+{
+  unsigned width = v->width;
+  uint8_t tag = v->tag, kind = tag & RWS_KIND_MASK;
+  size_t n = v->length;
+  void* data = v->data;
+  RWS_GHOST(size_t context_width = 4 * (kind == RWS_LGL || kind == RWS_INT) + 8 * (kind == RWS_REAL);)
+  RWS_BOUND(context_width <= width);
+  RWS_BOUND(n * context_width <= n * width);
+  if (n && mask && rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS))
+    rws_remember_mask(r, data, n, kind);
+  if (n && remember)
+    rws_remember_literal(&r->histories, tag, data, n * width, 0, 0, 0, v->x);
+  rws_remember_context(&r->histories, kind, data, n, false, v->x);
+}
+
+RWS_REQUIRES(!transposed || v->width == 4 || v->width == 8)
+static void read_payload_reference(rws_reader* r, atomic_result* v, bool transposed)
+{
+  uint8_t kind = v->tag & RWS_KIND_MASK;
+  unsigned width = v->width;
+  void* data;
+  const rws_payloads* cache = &r->histories.payloads;
+  unsigned slot = rws_get_u8(r);
+  if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
+    rws_corrupt("invalid payload reference");
+  uint64_t rows = transposed ? rws_get_varint(r) : 0;
+  const rws_payload* source = &cache->slots[slot];
+  size_t length = source->size / width;
+  RWS_BOUND(length * width <= source->size);
+  size_t size = length * width;
+  if (transposed) {
+    RWS_BOUND(width == 4 || width == 8);
+    if (rows < 2 || rows > length / 2 || length % rows)
+      rws_corrupt("invalid transpose dimensions");
+    RWS_BOUND(length == rows * (length / rows));
+    data = allocate_atomic(r, v, length, false);
+    rws_read_transpose(source->data, data, length, (size_t) rows, width);
+  } else {
+    data = allocate_atomic(r, v, length, false);
+    if (length)
+      memcpy(data, source->data, size);
+  }
+  if (length) {
+    rws_remember_reference(&r->histories, kind, data, size, v->x);
+    r->unpolled += size;
+    rws_reader_poll(r);
+  }
+}
+
+/* Keep each shape next to the allocation and the call that consumes it.
+   Only payload references and row maps have their own history rules. */
+RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || type == RAWSXP)
+RWS_REQUIRES(type != LGLSXP || width == 4) RWS_REQUIRES(type != INTSXP || width == 4)
+RWS_REQUIRES(type != REALSXP || width == 8) RWS_REQUIRES(type != CPLXSXP || width == 16)
+RWS_REQUIRES(type == LGLSXP || type >= INTSXP) RWS_REQUIRES(type <= CPLXSXP || width == 1)
+RWS_REQUIRES(width <= 16)
+RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_LGL) || width == 4)
+RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_INT) || width == 4)
+RWS_REQUIRES((tag & RWS_KIND_MASK) != RWS_VALUE(RWS_REAL) || width == 8)
+RWS_REQUIRES(
+  (tag & RWS_KIND_MASK) < RWS_VALUE(RWS_LGL) || (tag & RWS_KIND_MASK) > RWS_VALUE(RWS_REAL) || width == 4 || width == 8
+)
+static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
+{
+  uint64_t marker = rws_get_varint(r);
+  if (marker == RWS_ROW_PIN_MARKER) {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
+      rws_corrupt("invalid row pin");
+    rws_read_pins(r);
+    marker = rws_get_varint(r);
+  }
+  int protected = 1;
+  if (marker == RWS_RECYCLED_MARKER) {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_RECYCLED) || type != REALSXP)
+      rws_corrupt("invalid recycled table");
+    PROTECT(rws_read_recycled(r, &marker));
+    protected++;
+  }
+  uint8_t kind = tag & RWS_KIND_MASK;
+  atomic_result v;
+  v.tag = tag;
+  v.type = type;
+  v.width = width;
+  void* data;
+  uint64_t length;
+  bool remember = true;
+  bool mask = false;
+  bool numeric = kind == RWS_INT || kind == RWS_REAL;
+  RWS_BOUND(!numeric || width == 4 || width == 8);
+  switch (marker) {
+  case RWS_CONTEXT_MARKER: {
+    if (kind < RWS_LGL || kind > RWS_REAL)
+      rws_corrupt("invalid coded column");
+    rws_context_plan plan;
+    rws_context_shape(r, &plan, kind);
+    length = plan.rows;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_contexts(r, &plan, data, width);
+    mask = true;
+    break;
+  }
+  case RWS_SELECTION_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
+      rws_corrupt("invalid matrix selection");
+    rws_selection selection;
+    length = rws_selection_shape(r, width, &selection);
+    RWS_BOUND(selection.lines * selection.across == length);
+    RWS_BOUND(selection.width == width);
+    RWS_BOUND(selection.lines <= selection.source_lines && selection.source_lines <= RWS_SELECTION_MAX_LINES);
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_selection(r, data, &selection, width);
+    break;
+  }
+  case RWS_ROW_MAP_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_MAPS) || !numeric)
+      rws_corrupt("invalid row map");
+    const rws_source* mapped;
+    length = rws_row_shape(r, width, &mapped);
+    data = allocate_atomic(r, &v, length, false);
+    if (length) {
+      rws_read_rows(r, data, mapped, (size_t) length, width);
+      if (rws_has_feature(r->block_versions, RWS_VERSION_MAPPED_KEYS))
+        rws_cache_mapped(&r->histories, data, (size_t) length, width, v.x);
+    }
+    remember = false;
+    break;
+  }
+  case RWS_MASK_MARKER: {
+    const rws_mask* m = rws_mask_shape(r, kind);
+    length = m->rows;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_masked(r, data, m, width);
+    break;
+  }
+  case RWS_WIDE_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_WIDE) || !numeric)
+      rws_corrupt("invalid wide matrix");
+    rws_matrix_dimensions shape;
+    length = rws_wide_shape(r, &shape, width);
+    size_t rows = shape.rows;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_wide(r, data, (size_t) length, width, rows);
+    break;
+  }
+  case RWS_MATRIX_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) || !numeric)
+      rws_corrupt("invalid matrix row dictionary");
+    rws_matrix_dimensions shape;
+    length = rws_matrix_shape(r, &shape, width);
+    size_t rows = shape.rows, columns = shape.columns, distinct = shape.distinct;
+    RWS_BOUND(length <= RWS_MATRIX_MAX_BYTES && length == rows * columns);
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_matrix(r, data, (size_t) length, width, rows, columns, distinct);
+    break;
+  }
+  case RWS_QR_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_QR) || kind != RWS_REAL)
+      rws_corrupt("invalid QR matrix");
+    rws_matrix_dimensions shape;
+    length = rws_qr_shape(r, &shape);
+    size_t rows = shape.rows, columns = shape.columns;
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_qr(r, data, rows, columns);
+    break;
+  }
+  case RWS_FIT_MARKER:
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_FIT) || kind != RWS_REAL)
+      rws_corrupt("invalid fit vector");
+    /* At least one step and more elements than steps. */
+    length = rws_get_varint(r);
+    if (length < 2)
+      rws_corrupt("invalid fit vector");
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_fit(r, data, (size_t) length);
+    break;
+  case RWS_GLM_MARKER:
+    if (kind != RWS_REAL)
+      rws_corrupt("invalid glm vector");
+    length = rws_glm_shape(r);
+    data = allocate_atomic(r, &v, length, false);
+    if (length)
+      rws_read_glm(r, data, (size_t) length);
+    break;
+  case RWS_PREDICTION_MARKER:
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
+      rws_corrupt("invalid linear prediction");
+    length = rws_get_varint(r);
+    if (length < RWS_KEY_MIN_ROWS || length > RWS_PREDICTION_MAX_ROWS)
+      rws_corrupt("invalid linear prediction length");
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_prediction(r, data, (size_t) length);
+    break;
+  case RWS_PRODUCT_MARKER: {
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
+      rws_corrupt("invalid matrix product");
+    rws_product shape;
+    unsigned flags;
+    length = rws_product_shape(r, &shape, &flags);
+    RWS_BOUND(shape.rows * shape.columns == length);
+    RWS_BOUND(shape.terms <= RWS_DERIVED_BUDGET / 4);
+    RWS_BOUND(shape.columns > 0 && shape.columns <= RWS_PRODUCT_MAX_COLUMNS);
+    RWS_BOUND(shape.rows <= R_XLEN_T_MAX / shape.columns);
+    data = allocate_atomic(r, &v, length, false);
+    rws_read_product(r, data, &shape, flags RWS_GHOST(, (size_t) length));
+    break;
+  }
+  case RWS_PAYLOAD_MARKER:
+  case RWS_TRANSPOSE_MARKER: {
+    if (!r->histories.payloads.enabled)
+      goto literal;
+    bool transposed = marker == RWS_TRANSPOSE_MARKER;
+    if (transposed && (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric))
+      rws_corrupt("invalid transpose reference");
+    read_payload_reference(r, &v, transposed);
+    remember = false;
+    break;
+  }
+  default:
+  literal:
+    length = marker;
+    data = allocate_atomic(r, &v, length, true);
+    if (length)
+      rws_get_bytes(r, data, (size_t) length * width);
+    mask = true;
     break;
   }
 
-  if (n)
-    read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
-  RWS_BOUND((size_t) n * context_width <= (size_t) n * width);
-  rws_remember_context(&r->histories, kind, data, (size_t) n, false, x);
-
+  remember_atomic(r, &v, remember, mask);
   r->recycled = (rws_recycled) { 0 };
   UNPROTECT(protected);
-  finish_leaf(r, x, tag, id);
-  return x;
+  finish_leaf(r, v.x, tag, v.id);
+  return v.x;
 }
 
 /*

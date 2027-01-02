@@ -1005,29 +1005,28 @@ size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selecti
 
   const rws_source* key = &h->keys[slot];
   unsigned kind = mode & ~BY_COLUMNS;
-  if ((kind != BITMAP && kind != INDEX) || across == 0 || key->rows % across != 0)
+  if ((kind != BITMAP && kind != INDEX) || across == 0 || across > RWS_DERIVED_BUDGET / 4 || key->rows % across != 0)
     rws_corrupt("invalid matrix selection dimensions");
 
   uint64_t source_lines = key->rows / across;
   if (lines == 0 || lines > source_lines || source_lines > RWS_SELECTION_MAX_LINES)
     rws_corrupt("invalid matrix selection dimensions");
 
-  *selection = (rws_selection) { key->data, (size_t) lines, (size_t) source_lines, (size_t) across, mode };
+  RWS_BOUND(source_lines * across == key->rows);
+  RWS_BOUND(source_lines * across * width == key->bytes);
+  RWS_GHOST(selection->width = width;)
+  selection->lines = (size_t) lines;
+  selection->source_lines = (size_t) source_lines;
+  selection->across = (size_t) across;
+  selection->mode = mode;
+  selection->source = key->data;
   return (size_t) (lines * across);
 }
 
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width)
 {
   size_t lines = selection->lines, source_lines = selection->source_lines, across = selection->across;
-  RWS_TRUSTED_BOUND(
-    lines > 0 && lines <= source_lines && source_lines <= RWS_SELECTION_MAX_LINES,
-    "rws_selection_shape() checked both line counts"
-  );
   const uint8_t* source = selection->source;
-  RWS_TRUSTED_BOUND(
-    RWS_ROOM(source) >= source_lines * across * width,
-    "rws_selection_shape() matched the width and required a whole key"
-  );
 
   /* A selected column goes straight to its place as its index is
      checked. A row needs the index again for each column. */

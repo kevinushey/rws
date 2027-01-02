@@ -1194,14 +1194,15 @@ static inline bool same_double(double replayed, double stored)
 
 /* ---- reader ---- */
 
-size_t rws_qr_shape(rws_reader* r, size_t* rows)
+size_t rws_qr_shape(rws_reader* r, rws_matrix_dimensions* shape)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
   if (!valid_shape(nr, nc) || nr > (uint64_t) R_XLEN_T_MAX / nc)
     rws_corrupt("invalid QR matrix dimensions");
 
-  *rows = (size_t) nr;
+  shape->rows = (size_t) nr;
+  shape->columns = (size_t) nc;
   return (size_t) (nr * nc);
 }
 
@@ -1216,7 +1217,7 @@ static void read_doubles(rws_reader* r, double* out, size_t n)
     if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) ||
         rws_matrix_shape(r, &shape, 8) != n || shape.rows != n)
       rws_corrupt("invalid QR matrix scales");
-    rws_read_matrix(r, (uint8_t*) out, n, 8, shape.rows, shape.distinct);
+    rws_read_matrix(r, (uint8_t*) out, n, 8, shape.rows, shape.columns, shape.distinct);
     return;
   }
 
@@ -1249,9 +1250,8 @@ static size_t read_codes(SEXP frame, uint64_t column, size_t n, uint8_t* codes)
   return rws_code_vector(x, n, codes);
 }
 
-void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
+void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p)
 {
-  size_t p = n / rows;
   size_t below = rows - p;
   uint8_t flags = rws_get_u8(r);
   uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
@@ -1395,7 +1395,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
-  if (rws_hash_bytes(data, n * sizeof(double)) != expected)
+  if (rws_hash_bytes(data, rows * p * sizeof(double)) != expected)
     rws_not_restored(r, "a QR matrix");
 }
 

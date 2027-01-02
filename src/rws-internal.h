@@ -605,7 +605,12 @@ void rws_free_derived(rws_derived* cache);
 void rws_end_pins(rws_derived* h, const void* scope);
 
 typedef struct rws_masks rws_masks;
-typedef struct rws_mask rws_mask;
+typedef struct rws_mask {
+  size_t rows RWS_AT_MOST(RWS_MASK_MAX_ROWS);
+  size_t dense RWS_WHERE(rows == 0 || dense <= rows);
+  size_t runs;
+  uint64_t* bits RWS_OWNED RWS_HAS((rows + 63) / 64); /* the first of 64 rows is the lowest bit of a word */
+} rws_mask;
 void rws_free_masks(rws_masks* masks);
 
 /* The history of context keys and the model of rws-contexts.c. */
@@ -2560,24 +2565,38 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
 RWS_REQUIRES(method <= RWS_DECIMAL_PREDICTION)
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
-size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
-RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(rows > 0 && rows <= RWS_WIDE_MAX_ROWS && n <= R_XLEN_T_MAX)
-void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 typedef struct rws_matrix_dimensions {
   size_t rows;
+  size_t columns;
   size_t distinct;
 } rws_matrix_dimensions;
 
+RWS_ENSURES(shape->rows > 0 && shape->rows <= RWS_WIDE_MAX_ROWS)
+size_t rws_wide_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width);
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && rows <= RWS_WIDE_MAX_ROWS && n <= R_XLEN_T_MAX)
+void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 RWS_ENSURES(shape->rows >= RWS_MATRIX_MIN_ROWS && shape->rows <= RWS_MATRIX_MAX_ROWS && shape->distinct <= shape->rows)
+RWS_ENSURES(result <= RWS_MATRIX_MAX_BYTES && result == shape->rows * shape->columns)
 size_t rws_matrix_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
-RWS_REQUIRES(n == rows * (n / rows) && distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
+RWS_REQUIRES(n == rows * columns && distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
 RWS_REQUIRES(n <= RWS_MATRIX_MAX_BYTES)
-void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
-size_t rws_qr_shape(rws_reader* r, size_t* rows);
-RWS_TAKES(data, n) RWS_QR_SHAPE
-void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows);
+void rws_read_matrix(
+  rws_reader* r,
+  uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t columns,
+  size_t distinct
+);
+RWS_ENSURES(shape->columns >= 1 && shape->columns <= RWS_QR_MAX_COLUMNS && shape->columns < shape->rows)
+RWS_ENSURES(result == shape->rows * shape->columns)
+size_t rws_qr_shape(rws_reader* r, rws_matrix_dimensions* shape);
+RWS_TAKES(data, rows * p) RWS_REQUIRES(p >= 1 && p <= RWS_QR_MAX_COLUMNS && p < rows)
+RWS_REQUIRES(rows * p <= R_XLEN_T_MAX)
+void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p);
 RWS_TAKES(data, n) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 void rws_read_fit(rws_reader* r, double* data, size_t n);
 /* The element of the list being read that a place leads to. */
@@ -2587,12 +2606,12 @@ SEXP rws_fit_part(rws_reader* r);
 uint64_t rws_glm_shape(rws_reader* r);
 RWS_TAKES(data, n)
 void rws_read_glm(rws_reader* r, double* data, size_t n);
-size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
-RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
-void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width RWS_GHOST(, size_t n));
+const rws_mask* rws_mask_shape(rws_reader* r, uint8_t kind);
+RWS_TAKES(data, m->rows * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(m->rows > 0)
+void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width);
 RWS_TAKES(
   data,
-  (kind == RWS_VALUE(RWS_LGL) || kind == RWS_VALUE(RWS_INT) ? 4 * n : 0) + (kind == RWS_VALUE(RWS_REAL) ? 8 * n : 0)
+  n * (4 * (kind == RWS_VALUE(RWS_LGL) || kind == RWS_VALUE(RWS_INT)) + 8 * (kind == RWS_VALUE(RWS_REAL)))
 )
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);
 
@@ -2730,28 +2749,36 @@ static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 
 /* The lines of an earlier matrix that make up the one being read. */
 typedef struct rws_selection {
-  const uint8_t* source;
+  RWS_GHOST(unsigned width;)
+  const uint8_t* source RWS_HAS(source_lines * across * width);
   size_t lines;          /* rows, or columns, of the result */
   size_t source_lines;
   size_t across;         /* the extent that both matrices share */
   unsigned mode;
 } rws_selection;
 
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_ENSURES(selection->lines > 0 && selection->lines <= selection->source_lines)
+RWS_ENSURES(selection->source_lines <= RWS_SELECTION_MAX_LINES && selection->across <= RWS_DERIVED_BUDGET / 4)
+RWS_ENSURES(result == selection->lines * selection->across && selection->width == width)
 size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection);
 RWS_TAKES(data, selection->lines * selection->across * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(selection->lines <= RWS_SELECTION_MAX_LINES && selection->across <= RWS_DERIVED_BUDGET / 4)
+RWS_REQUIRES(selection->lines > 0 && selection->lines <= selection->source_lines)
+RWS_REQUIRES(selection->source_lines <= RWS_SELECTION_MAX_LINES && selection->across <= RWS_DERIVED_BUDGET / 4)
+RWS_REQUIRES(selection->width == width)
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width);
 
 /* What comes in place of the length of a matrix product: its shape, and
    the terms that the history holds. rws_read_product() reads the others. */
-typedef struct rws_product_shape {
-  rws_product product;
-  unsigned flags;
-} rws_product_shape;
-
-size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape);
+RWS_ENSURES(shape->columns > 0 && shape->columns <= RWS_PRODUCT_MAX_COLUMNS)
+RWS_ENSURES(shape->rows <= R_XLEN_T_MAX / shape->columns)
+RWS_ENSURES(result == shape->rows * shape->columns && shape->terms <= RWS_DERIVED_BUDGET / 4)
+size_t rws_product_shape(rws_reader* r, rws_product* shape, unsigned* flags);
 RWS_TAKES(data, n) RWS_REQUIRES(n <= R_XLEN_T_MAX)
-void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape RWS_GHOST(, size_t n));
+RWS_REQUIRES(shape->columns > 0 && shape->columns <= RWS_PRODUCT_MAX_COLUMNS)
+RWS_REQUIRES(shape->rows <= R_XLEN_T_MAX / shape->columns)
+RWS_REQUIRES(n == shape->rows * shape->columns && shape->terms <= RWS_DERIVED_BUDGET / 4)
+void rws_read_product(rws_reader* r, double* data, const rws_product* shape, unsigned flags RWS_GHOST(, size_t n));
 RWS_TAKES(data, n)
 void rws_read_prediction(rws_reader* r, double* data, size_t n);
 
@@ -2767,6 +2794,7 @@ typedef struct rws_context_plan {
 } rws_context_plan;
 
 /* 'kind' is the vector's, or RWS_STR_DICT for the indices of a dictionary. */
+RWS_ENSURES(result == shape->rows)
 size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 RWS_RETURNS(shape->rows)
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
