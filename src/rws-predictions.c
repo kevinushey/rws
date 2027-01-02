@@ -51,10 +51,12 @@ typedef struct linear {
   bool fused;
 } linear;
 
-RWS_TAKES(out, count) RWS_TAKES(work, RWS_PRODUCT_WORK + count * p->count)
+RWS_TAKES(out, count) RWS_TAKES(work, RWS_PRODUCT_WORK + count * terms)
+RWS_REQUIRES(terms <= MAX_TERMS)
 RWS_REQUIRES(count <= BAND && first + count <= R_XLEN_T_MAX)
 static bool band(
   const linear* p,
+  unsigned terms,
   const rws_derived* h,
   size_t first,
   size_t count,
@@ -62,7 +64,7 @@ static bool band(
   double* work
 ) {
   double* matrix = work + RWS_PRODUCT_WORK;
-  for (unsigned j = 0; j < p->count; j++) {
+  for (unsigned j = 0; j < terms; j++) {
     const term* t = p->terms + j;
     double* x = matrix + j * count;
     if (t->kind == INTERCEPT) {
@@ -111,7 +113,7 @@ static bool band(
   }
 
   rws_product m = {
-    .width = 8, .rows = count, .terms = p->count,
+    .width = 8, .rows = count, .terms = terms,
     .columns = 1, .factor = p->beta, .fused = p->fused
   };
   m.source = matrix;
@@ -172,25 +174,22 @@ void rws_read_prediction(rws_reader* r, double* data, size_t n)
   unsigned terms = rws_get_u8(r);
   if (fused > 1 || !terms || terms > MAX_TERMS)
     rws_corrupt("invalid linear prediction header");
-  p->count = terms;
   p->fused = fused != 0;
   bool source = false;
-  for (unsigned j = 0; j < p->count; j++) {
+  for (unsigned j = 0; j < terms; j++) {
     RWS_TRUSTED("the derived keys stay as long as the histories");
     read_term(r, p->terms + j, n);
     source = source || p->terms[j].kind != INTERCEPT;
   }
   if (!source)
     rws_corrupt("missing prediction source");
-  rws_get_bytes(r, p->beta, p->count * sizeof(double));
+  rws_get_bytes(r, p->beta, terms * sizeof(double));
 
-  RWS_GHOST(unsigned columns = p->count;)
-  SEXP space = PROTECT(Rf_allocVector(REALSXP, RWS_PRODUCT_WORK + BAND * p->count));
+  SEXP space = PROTECT(Rf_allocVector(REALSXP, RWS_PRODUCT_WORK + BAND * terms));
   for (size_t first = 0; first < n; first += BAND) {
     size_t count = n - first < BAND ? n - first : BAND;
-    RWS_TRUSTED_BOUND(p->count == columns, "no band changes the prediction plan");
-    RWS_NEED_EXACT(r, band(p, r->histories.derived, first, count, data + first, REAL(space)));
-    r->unpolled += count * p->count;
+    RWS_NEED_EXACT(r, band(p, terms, r->histories.derived, first, count, data + first, REAL(space)));
+    r->unpolled += count * terms;
     rws_reader_poll(r);
   }
   UNPROTECT(2);
@@ -591,7 +590,7 @@ static bool matches(rws_writer* w, const linear* p, const double* data, size_t n
     size_t count = n - first < BAND ? n - first : BAND;
     if (!first)
       count = 16;
-    if (!band(p, w->histories.derived, first, count, out, out + BAND) ||
+    if (!band(p, p->count, w->histories.derived, first, count, out, out + BAND) ||
         memcmp(out, data + first, count * sizeof(double)))
       return false;
     for (size_t i = 0; i < count; i++) {
