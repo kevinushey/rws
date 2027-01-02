@@ -2562,6 +2562,10 @@ RWS_TAKES(data, n)
 void rws_read_glm(rws_reader* r, double* data, size_t n);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
+RWS_TAKES(
+  data,
+  kind < RWS_VALUE(RWS_LGL) || kind > RWS_VALUE(RWS_REAL) ? 0 : kind == RWS_VALUE(RWS_REAL) ? n * 8 : n * 4
+)
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);
 
 void rws_reader_open_file(rws_reader* r, const char* path);
