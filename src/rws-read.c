@@ -1567,7 +1567,8 @@ typedef struct digits_table {
   size_t count;
   size_t steps;       /* from slot to slot, in all lookups so far */
   size_t limit;       /* of the steps before the table goes by the seed */
-  unsigned shift;
+  unsigned shift
+    RWS_WHERE(shift < 64 && (capacity == 0 || capacity - 1 == (0xffffffffffffffffULL >> shift)));
   bool seeded;
   PROTECT_INDEX held; /* protects 'slots' */
 } digits_table;
@@ -1593,21 +1594,18 @@ static RWS_NOINLINE size_t seeded_slot(uint64_t bits, unsigned shift)
  * with some spacings though, and numbers can be picked that all start at
  * one slot (#717), so a table that takes too many steps goes by the seed.
  */
-static inline size_t digits_slot(const digits_table* table, uint64_t bits)
+RWS_RETURNS_AT_MOST(0xffffffffffffffffULL >> shift) RWS_REQUIRES(shift < 64)
+static inline size_t digits_slot(uint64_t bits, unsigned shift, bool seeded)
 {
-  if (RWS_UNLIKELY(table->seeded))
-    return seeded_slot(bits, table->shift);
-  return (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> table->shift);
+  if (RWS_UNLIKELY(seeded))
+    return seeded_slot(bits, shift);
+  return (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
 }
 
-RWS_RETURNS(1)
+RWS_REQUIRES(table->capacity > 0) RWS_RETURNS(1) RWS_PRESERVES(table, capacity)
 static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
 {
-  RWS_TRUSTED_BOUND(
-    table->shift < 64 && table->capacity > 0 && table->capacity - 1 == (UINT64_MAX >> table->shift),
-    "move_digits() sets the shift to 64 less the number of bits of the slot index"
-  );
-  size_t at = digits_slot(table, bits);
+  size_t at = digits_slot(bits, table->shift, table->seeded);
   RWS_BOUND(at < table->capacity);
   while (table->slots[at].string != NULL && table->slots[at].bits != bits) {
     at = (at + 1) & (table->capacity - 1);
@@ -1616,26 +1614,25 @@ static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
   return &table->slots[at];
 }
 
-/* Move the numbers to 2^bits slots. */
-static RWS_NOINLINE void move_digits(digits_table* table, unsigned bits, bool seeded)
+/* The high bits of the hash select one of the new slots. */
+RWS_ENSURES(table->capacity > 0)
+static RWS_NOINLINE void move_digits(digits_table* table, unsigned shift, bool seeded)
 {
-  RWS_TRUSTED_BOUND(
-    bits >= 10 && bits <= 53,
-    "the table starts at ten bits and can double only from a table that fit in an R raw vector"
-  );
-  digits_table old = *table;
-  size_t capacity = (size_t) 1 << bits;
+  size_t capacity = rws_slot_capacity(shift, sizeof(digits_entry));
   size_t bytes = capacity * sizeof(digits_entry);
   SEXP room = Rf_allocVector(RAWSXP, (R_xlen_t) bytes);
+  digits_entry* slots = (digits_entry*) RAW(room);
+  digits_entry* old = table->slots;
+  size_t previous = table->capacity;
   table->capacity = capacity;
-  table->slots = (digits_entry*) RAW(room);
-  table->shift = 64 - bits;
+  table->shift = shift;
+  table->slots = slots;
   table->seeded = seeded;
-  memset(table->slots, 0, bytes);
+  memset(slots, 0, bytes);
 
-  for (size_t i = 0; i < old.capacity; i++) {
-    if (old.slots[i].string != NULL)
-      *probe_digits(table, old.slots[i].bits) = old.slots[i];
+  for (size_t i = 0; i < previous; i++) {
+    if (old[i].string != NULL)
+      *probe_digits(table, old[i].bits) = old[i];
   }
   REPROTECT(room, table->held);
 }
@@ -1644,26 +1641,29 @@ static RWS_NOINLINE void move_digits(digits_table* table, unsigned bits, bool se
    column with few numbers keeps one that fits the cache, however long it
    is. The limit is well over the step or so that a lookup takes from a
    random slot. */
+RWS_ENSURES(table->capacity > 0)
 static void start_digits(digits_table* table, size_t n)
 {
   table->limit = 8 * n;
-  move_digits(table, 10, false);
+  move_digits(table, 64 - 10, false);
 }
 
 /* The entry of a number, without a string if this is its first use. */
+RWS_REQUIRES(table->capacity > 0) RWS_ENSURES(table->capacity > 0) RWS_RETURNS(1)
 static inline digits_entry* find_digits(digits_table* table, uint64_t bits)
 {
   if (RWS_UNLIKELY(table->steps > table->limit) && !table->seeded)
-    move_digits(table, 64 - table->shift, true);
+    move_digits(table, table->shift, true);
   return probe_digits(table, bits);
 }
 
 /* Fill the entry that find_digits() gave for a number's first use. */
+RWS_REQUIRES(table->capacity > 0) RWS_ENSURES(table->capacity > 0)
 static inline void add_digits(digits_table* table, digits_entry* entry, uint64_t bits, SEXP string)
 {
   *entry = (digits_entry) { bits, string };
   if (++table->count * 2 > table->capacity)
-    move_digits(table, 64 - table->shift + 1, table->seeded);
+    move_digits(table, table->shift - 1, table->seeded);
 }
 
 /* The bits of number 'i' of a column: an int's, or a double's. */
@@ -1690,6 +1690,7 @@ double rws_digits_steps(const uint8_t* data, size_t n, bool real)
   start_digits(&table, n);
 
   for (size_t i = 0; i < n; i++) {
+    RWS_BOUND(table.capacity > 0);
     uint64_t bits = digits_bits(data, i, real RWS_GHOST(, n));
     digits_entry* entry = find_digits(&table, bits);
     if (entry->string == NULL)
@@ -1708,21 +1709,60 @@ static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
   if (bits == (real ? RWS_DIGITS_NA : (uint32_t) NA_INTEGER))
     return NA_STRING;
 
-  double value;
-  if (real)
+  uint64_t number;
+  if (real) {
+    /* Check the range of exact integers before the cast. This excludes
+       NaNs, and the sign bit excludes minus zero as well. */
+    double value;
     memcpy(&value, &bits, sizeof(value));
-  else
-    value = (int32_t) (uint32_t) bits;
+    if (!(value >= 0 && value < 0x1p53) || bits >> 63)
+      rws_corrupt("invalid number for a string of digits");
+    number = (uint64_t) value;
+    if ((double) number != value)
+      rws_corrupt("invalid number for a string of digits");
+  } else {
+    number = (uint64_t) (int32_t) (uint32_t) bits;
+  }
 
-  /* 1e15 is 10^RWS_DIGITS_MAX. The comparisons are false for NaN, and
-     minus zero has the sign bit. */
-  if (!(value >= 0 && value < 1e15) || value != (double) (uint64_t) value || bits >> 63)
+  /* 10^RWS_DIGITS_MAX. A negative int is larger still as an unsigned. */
+  if (number >= UINT64_C(1000000000000000))
     rws_corrupt("invalid number for a string of digits");
-  RWS_TRUSTED_BOUND(
-    (uint64_t) value < 1000000000000000,
-    "the double is a whole number that is at least 0 and less than 1e15, which the checker does not follow"
-  );
-  return rws_digits_string(shape, (uint64_t) value);
+  return rws_digits_string(shape, number);
+}
+
+RWS_TAKES(data, 4 * n + 4 * n * real) RWS_REQUIRES(n <= RWS_DIGITS_ROWS)
+RWS_REQUIRES(shape->width <= RWS_DIGITS_MAX)
+RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
+static void fill_digits(rws_reader* r, SEXP x, const uint8_t* data, size_t n, const rws_digits* shape, bool real,
+                        bool repeat)
+{
+  digits_table table = { 0 };
+  PROTECT_WITH_INDEX(R_NilValue, &table.held);
+  if (repeat)
+    start_digits(&table, n);
+
+  for (size_t i = 0; i < n; i++) {
+    r->unpolled += shape->prefix + RWS_DIGITS_MAX + shape->suffix;
+    rws_reader_poll(r);
+
+    uint64_t bits = digits_bits(data, i, real RWS_GHOST(, n));
+    digits_entry* entry = NULL;
+    if (table.capacity != 0) {
+      entry = find_digits(&table, bits);
+      if (entry->string != NULL) {
+        SET_STRING_ELT(x, (R_xlen_t) i, entry->string);
+        continue;
+      }
+    }
+
+    SEXP string = make_digits(shape, bits, real);
+    SET_STRING_ELT(x, (R_xlen_t) i, string);
+    if (string != NA_STRING)
+      remember_string(r, string, NULL);
+    if (entry != NULL)
+      add_digits(&table, entry, bits, string);
+  }
+  UNPROTECT(1);
 }
 
 /* Keep the digit buffers out of the frame of ordinary character vectors. */
@@ -1733,20 +1773,14 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
 
   uint8_t form = rws_get_u8(r);
   bool repeat = (form & RWS_DIGITS_REPEAT) != 0;
-  rws_digits shape;
-  shape.width = form & ~RWS_DIGITS_REPEAT;
-  shape.prefix = rws_get_u8(r);
-  shape.suffix = rws_get_u8(r);
-  if (shape.width < 1 || shape.width > RWS_DIGITS_MAX || shape.prefix > RWS_DIGITS_AFFIX_MAX ||
-      shape.suffix > RWS_DIGITS_AFFIX_MAX)
+  unsigned width = form & ~RWS_DIGITS_REPEAT;
+  unsigned prefix = rws_get_u8(r);
+  unsigned suffix = rws_get_u8(r);
+  if (width < 1 || width > RWS_DIGITS_MAX || prefix > RWS_DIGITS_AFFIX_MAX || suffix > RWS_DIGITS_AFFIX_MAX)
     rws_corrupt("invalid shape for strings of digits");
-  RWS_GHOST(unsigned width = shape.width; unsigned prefix = shape.prefix; unsigned suffix = shape.suffix;)
-  rws_get_bytes(r, shape.affix, shape.prefix + shape.suffix);
-  RWS_TRUSTED_BOUND(
-    shape.prefix == prefix && shape.suffix == suffix,
-    "rws_get_bytes() was given 'affix', and sets no more than its bytes"
-  );
-  for (unsigned i = 0; i < shape.prefix + shape.suffix; i++) {
+  rws_digits shape;
+  rws_get_bytes(r, shape.affix, prefix + suffix);
+  for (unsigned i = 0; i < prefix + suffix; i++) {
     if (shape.affix[i] == 0 || (unsigned char) shape.affix[i] > 127)
       rws_corrupt("invalid text around digits");
   }
@@ -1762,38 +1796,12 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
 
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
-  digits_table table = { 0 };
-  PROTECT_WITH_INDEX(R_NilValue, &table.held);
-  if (repeat)
-    start_digits(&table, (size_t) n);
-
   const uint8_t* data = real ? (const uint8_t*) REAL(numbers) : (const uint8_t*) INTEGER(numbers);
-  for (R_xlen_t i = 0; i < n; i++) {
-    r->unpolled += shape.prefix + RWS_DIGITS_MAX + shape.suffix;
-    rws_reader_poll(r);
-
-    uint64_t bits = digits_bits(data, (size_t) i, real RWS_GHOST(, (size_t) n));
-    digits_entry* entry = NULL;
-    if (repeat) {
-      entry = find_digits(&table, bits);
-      if (entry->string != NULL) {
-        SET_STRING_ELT(x, i, entry->string);
-        continue;
-      }
-    }
-
-    RWS_TRUSTED_BOUND(
-      shape.width == width && shape.prefix == prefix && shape.suffix == suffix,
-      "nothing sets the shape once it is read: rws_get_bytes() was given 'affix' alone, and make_digits() only reads it"
-    );
-    SEXP string = make_digits(&shape, bits, real);
-    SET_STRING_ELT(x, i, string);
-    if (string != NA_STRING)
-      remember_string(r, string, NULL);
-    if (repeat)
-      add_digits(&table, entry, bits, string);
-  }
-  UNPROTECT(3);
+  shape.width = width;
+  shape.prefix = prefix;
+  shape.suffix = suffix;
+  fill_digits(r, x, data, (size_t) n, &shape, real, repeat);
+  UNPROTECT(2);
   finish_strings(r, x, tag, id);
   return x;
 }
