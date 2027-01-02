@@ -232,7 +232,7 @@ static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned
    merge_rows(). Model fits and sampled values average under one. */
 RWS_TAKES(data, rows * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
 RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
-RWS_RETURNS_AT_MOST(rows)
+RWS_RETURNS_AT_MOST(rows) RWS_TAKES_BELOW(order, rows)
 static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -271,6 +271,7 @@ static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
   /* The keys are done with, so their space takes the first rows in order. */
   uint32_t* position = sorted == ids ? spare_ids : ids;
   int* first = (int*) scratch;
+  RWS_EACH_BELOW(first, rows);
   for (size_t j = 0; j < distinct; j++) {
     position[sorted[j]] = (uint32_t) j;
     first[j] = order[sorted[j]];
@@ -285,9 +286,11 @@ static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
    as scratch. */
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 RWS_TAKES(order, count) RWS_TAKES(spare, count) RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
+RWS_TAKES_BELOW(order, rows) RWS_REQUIRES(rows <= RWS_MATRIX_MAX_ROWS)
 static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                        int* order, size_t count, int* spare)
 {
+  RWS_EACH_BELOW(spare, rows);
   for (size_t step = 1; step < count; step *= 2) {
     for (size_t start = 0; start < count; start += step * 2) {
       size_t mid = start + step < count ? start + step : count;
@@ -474,7 +477,7 @@ static bool rows_repeat(const uint8_t* data, size_t n, size_t rows, unsigned wid
 RWS_TAKES(data, n * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
 RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
 RWS_REQUIRES(n == rows * (n / rows))
-RWS_RETURNS_AT_MOST(rows)
+RWS_RETURNS_AT_MOST(rows) RWS_TAKES_BELOW(order, rows)
 static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -552,6 +555,7 @@ RWS_RETURNS_AT_MOST(rows)
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint8_t* scratch, size_t* sorted)
 {
+  RWS_EACH_BELOW(order, rows);
   size_t distinct = n == rows ? index_column(data, rows, width, order, index, scratch) :
                                 index_matrix(data, n, rows, width, order, index, scratch);
   *sorted = n == rows ? 0 : distinct;
