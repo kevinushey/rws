@@ -24,6 +24,10 @@ pub(super) struct Across {
     spans: Vec<(usize, usize)>,
     accesses: Vec<Access>,
     places: IndexMap<String, Vec<usize>>,
+    // What a note came to through the fields that it names (through() in
+    // notes.rs): the name of the struct, the pointers on the way to it,
+    // and whether it is within a local variable.
+    made: Map<String, (String, Vec<String>, bool)>,
 }
 
 pub(in crate::instrument) fn successors(lines: &[&str]) -> (Vec<usize>, Vec<Vec<usize>>) {
@@ -145,6 +149,10 @@ impl<'a> Body<'a> {
     // parameter or a local pointer, a pointer in another struct, or a
     // struct that is part of another.
     fn place(&self, register: &str, depth: u8, links: &mut Vec<String>) -> String {
+        if let Some((place, through, _)) = self.across.made.get(register) {
+            links.extend(through.iter().cloned());
+            return place.clone();
+        }
         let r = self.same(register);
         if depth > 8 {
             return r;
@@ -184,7 +192,10 @@ impl<'a> Body<'a> {
 
     // Whether an address is within a local variable, which clang follows
     // by itself, and which may be gone by the time of a later call.
-    fn own(&self, address: &str) -> bool {
+    pub(super) fn own(&self, address: &str) -> bool {
+        if let Some(&(_, _, own)) = self.across.made.get(address) {
+            return own;
+        }
         let mut r = address.to_owned();
         for _ in 0..40 {
             let (op, rest) = self.def(&r);
@@ -256,6 +267,28 @@ impl<'a> Body<'a> {
                 &base,
             );
         }
+    }
+
+    // The struct that a note comes to from 'base' through field 'index',
+    // which is a struct itself or, with 'pointer', a pointer to one.
+    pub(super) fn step(
+        &mut self,
+        base: &str,
+        structure: &str,
+        index: usize,
+        pointer: bool,
+        to: &str,
+    ) {
+        let mut links = vec![];
+        let from = self.place(base, 0, &mut links);
+        let place = if pointer {
+            links.push(format!("{from}|{structure}#{index}"));
+            format!("{from}>{structure}#{index}")
+        } else {
+            format!("{from}.{structure}#{index}")
+        };
+        let own = !pointer && self.own(base);
+        self.across.made.insert(to.to_owned(), (place, links, own));
     }
 
     // A note's own read of a field, which it takes to be there.

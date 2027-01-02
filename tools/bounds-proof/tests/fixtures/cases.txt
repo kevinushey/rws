@@ -21,3 +21,4 @@ reading what a note can say, and one that cannot be read
 vectors the length and type of a vector of R's in a note, and what DATAPTR_RO() returns
 across a field of a struct further away, across a call
 reads a field that a note reads has what its own notes say
+paths a note that goes through more than one struct

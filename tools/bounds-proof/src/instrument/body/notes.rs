@@ -2,6 +2,19 @@
 use super::*;
 use expression::Expr;
 
+// How a note reads a field.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Reads {
+    // a note of a field, which is looked at while a struct is being
+    // filled: nothing is taken from what the other fields' notes say
+    Field,
+    // a note of a function
+    Function,
+    // a field of what may be a null pointer: what is read then is of no
+    // use, and whoever reads it leaves it unused
+    Optional,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Lookup<'a> {
     Parameters,
@@ -79,26 +92,58 @@ impl<'a> Body<'a> {
     }
 
     pub(super) fn read_field(&mut self, base: &str, structure: &str, name: &str) -> Result<String> {
-        self.read_member(base, structure, name, false)
+        self.read_member(base, structure, name, Reads::Field)
     }
 
-    // A field that a note of a function reads.
-    fn read_limited(&mut self, base: &str, structure: &str, name: &str) -> Result<String> {
-        let before = std::mem::replace(&mut self.limiting, true);
-        let value = self.read_member(base, structure, name, false);
-        self.limiting = before;
-        value
+    // A field that a note of a function reads, through the fields that come
+    // before it in the note: w->regions.capacity, m->plan->rows. A field
+    // that is a struct is that struct. One that is a pointer to a struct is
+    // read, and the note says by it that the pointer is not NULL, as it
+    // says of a parameter whose field it names.
+    fn read_path(&mut self, root: &str, structure: &str, path: &[String]) -> Result<String> {
+        let (last, steps) = path.split_last().context("a note names no field")?;
+        let mut base = root.to_owned();
+        let mut structure = structure.to_owned();
+        for name in steps {
+            let (i, (_, ty)) = self
+                .module
+                .info
+                .fields(&structure)
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.0 == name)
+                .with_context(|| format!("unknown field {structure}.{name}"))?;
+            let composite = ty.composite;
+            let pointee = ty.structure.clone();
+            let kind = self.member(&structure, i)?;
+            let address = self.emit(format!(
+                "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
+            ));
+            let inner = kind
+                .strip_prefix('%')
+                .filter(|k| k.trim_start_matches('"').starts_with("struct."));
+            let (to, next) = if let Some(inner) = inner {
+                (address, inner.to_owned())
+            } else if kind == "ptr" && composite {
+                self.noted(&base, &structure, i, &address);
+                (self.emit(format!("load ptr, ptr {address}")), pointee)
+            } else {
+                bail!("a note goes through {name}, which is not a struct or a pointer to one")
+            };
+            self.step(&base, &structure, i, inner.is_none(), &to);
+            (base, structure) = (to, next);
+        }
+        self.read_member(&base, &structure, last, Reads::Function)
     }
 
-    // With 'optional', a field of what may be a null pointer: what is
-    // read then is of no use, and whoever reads it leaves it unused.
     fn read_member(
         &mut self,
         base: &str,
         structure: &str,
         name: &str,
-        optional: bool,
+        how: Reads,
     ) -> Result<String> {
+        let optional = how == Reads::Optional;
         let (i, (_, ty)) = self
             .module
             .info
@@ -131,22 +176,18 @@ impl<'a> Body<'a> {
             self.noted(base, structure, i, &address);
             // What the field's own notes say holds of what a function's
             // note reads, as of what the code reads (load() in fields.rs).
-            // Not of what a field's note reads: that is looked at while a
-            // struct is being filled, when what the other fields are to
-            // hold has yet to be set.
-            let limited = self.limiting
-                && self.local(base).is_none()
+            // Not in a local struct, where those notes hold only once the
+            // fields that they name are set.
+            let limited = how == Reads::Function
+                && !self.own(base)
                 && rx!(r"^i\d+$").is_match(kind)
                 && self
                     .field_notes(structure, name)
                     .iter()
                     .any(|s| s.starts_with("most:") || s.starts_with("where:"));
             if limited {
-                self.limiting = false;
                 let wide = self.wide(kind, &value, false);
-                let done = self.limits(base, structure, name, wide);
-                self.limiting = true;
-                done?;
+                self.limits(base, structure, name, wide)?;
             }
         }
         Ok(if kind == "ptr" {
@@ -191,12 +232,16 @@ impl<'a> Body<'a> {
                 .result
                 .clone()
                 .context("a note names result where no pointer to a struct is returned")?;
-            return self.read_member(&ptr, &structure, &path[1], optional);
+            let how = if optional {
+                Reads::Optional
+            } else {
+                Reads::Field
+            };
+            return self.read_member(&ptr, &structure, &path[1], how);
         }
         match scope {
             Lookup::Constant => bail!("the bound on an array field must be constant"),
             Lookup::Parameters => {
-                ensure!(path.len() <= 2, "a note goes through more than one struct");
                 let (&r, (_, ty)) = self
                     .names
                     .iter()
@@ -222,7 +267,7 @@ impl<'a> Body<'a> {
                     if self.block.is_empty() {
                         self.accessed.insert(self.same(r));
                     }
-                    self.read_limited(r, &ty.structure, &path[1])
+                    self.read_path(r, &ty.structure, &path[1..])
                 }
             }
             Lookup::Call(sig, args) => {
@@ -247,7 +292,7 @@ impl<'a> Body<'a> {
                     );
                     Ok(self.wide(first_type(arg), value, ty.signed))
                 } else {
-                    self.read_limited(value, &ty.structure, path.last().unwrap())
+                    self.read_path(value, &ty.structure, &path[1..])
                 }
             }
             Lookup::Field {
@@ -256,6 +301,10 @@ impl<'a> Body<'a> {
                 field,
                 change,
             } => {
+                ensure!(
+                    path.len() == 1,
+                    "a note of a field names a field of another struct"
+                );
                 if let Some((kind, value)) = change.filter(|_| field == name) {
                     ensure!(
                         whole(kind),
