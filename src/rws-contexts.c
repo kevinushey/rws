@@ -97,7 +97,7 @@ typedef struct context {
   uint32_t kinds; /* the numbers it has seen */
   uint32_t room;
   uint32_t at;    /* its first entry in 'entries' */
-  uint32_t tree;  /* one more than where its tree starts in 'trees', or zero */
+  uint32_t tree;  /* one more than the first node in 'trees', or zero */
 } context;
 
 typedef struct entry {
@@ -627,17 +627,16 @@ static ALWAYS_INLINE unsigned top_shift(uint32_t room)
   return shift;
 }
 
-/* The entries of a level, those past 'room' included. */
-static ALWAYS_INLINE size_t level_size(uint32_t room, unsigned shift)
+/* How many nodes a level takes, including a partial last one. */
+static ALWAYS_INLINE size_t level_nodes(uint32_t room, unsigned shift)
 {
-  return ((size_t) ((room - 1) >> shift >> NODE_SHIFT) + 1) * NODE;
+  return (size_t) ((room - 1) >> shift >> NODE_SHIFT) + 1;
 }
 
 /* Count 'index' once more before each later entry of its node. */
-RWS_TAKES(tree, nodes * NODE) RWS_REQUIRES(index / NODE < nodes)
-static ALWAYS_INLINE void node_add(uint32_t* tree, uint32_t index RWS_GHOST(, size_t nodes))
+RWS_TAKES(node, NODE)
+static ALWAYS_INLINE void node_add(uint32_t* node, uint32_t index)
 {
-  uint32_t* node = tree + index / NODE * NODE;
   uint32_t at = index % NODE;
   static const uint32_t after[2 * NODE] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -686,13 +685,14 @@ static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 #endif
 }
 
-/* Levels follow one another in the same order as in start_tree(). */
-RWS_RETURNS(size)
-static ALWAYS_INLINE uint32_t* tree_level(const tree_space* space, size_t first, size_t size)
+/* Traversals count in whole nodes. Only form a pointer once the full
+   node, including the padding at the end of a level, fits. */
+RWS_RETURNS(NODE)
+static ALWAYS_INLINE uint32_t* tree_node(const tree_space* space, size_t index)
 {
-  if (RWS_UNLIKELY(first > space->room || size > space->room - first))
+  if (RWS_UNLIKELY(index >= space->room / NODE))
     rws_error("rws: internal error: context tree exceeds its allocation");
-  return space->data + first;
+  return space->data + index * NODE;
 }
 
 /* Each number counted once. The sums are added up because MSVC 19.51 and
@@ -716,12 +716,10 @@ static ALWAYS_INLINE void tree_add(const tree_space* space, size_t first, uint32
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
     uint32_t index = at >> shift;
-    size_t size = level_size(room, shift);
-    uint32_t* tree = tree_level(space, first, size);
-    node_add(tree, index RWS_GHOST(, size / NODE));
+    node_add(tree_node(space, first + index / NODE), index);
     if (shift == 0)
       return;
-    first += size;
+    first += level_nodes(room, shift);
   }
 }
 
@@ -748,7 +746,7 @@ static size_t start_tree(
   const entry* e,
   uint32_t kinds
 ) {
-  size_t size = level_size(room, shift);
+  size_t size = level_nodes(room, shift) * NODE;
   size_t end = first + size;
   if (end < first || end > SIZE_MAX / sizeof(uint32_t))
     rws_no_memory("rws: cannot allocate a context model");
@@ -765,25 +763,17 @@ static size_t start_tree(
   return end;
 }
 
-RWS_TAKES(node, nodes * NODE) RWS_REQUIRES(j / NODE < nodes)
-static ALWAYS_INLINE uint32_t node_before(const uint32_t* node, uint32_t j RWS_GHOST(, size_t nodes))
-{
-  return node[j];
-}
-
 /* What the counts of the numbers before 'at' add up to. */
 static ALWAYS_INLINE uint64_t tree_before(const tree_space* space, size_t first, uint32_t room, uint32_t at)
 {
   uint64_t sum = 0;
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
     uint32_t index = at >> shift;
-    RWS_BOUND(at < room);
-    size_t size = level_size(room, shift);
-    const uint32_t* tree = tree_level(space, first, size);
-    sum += node_before(tree, index RWS_GHOST(, size / NODE));
+    const uint32_t* node = tree_node(space, first + index / NODE);
+    sum += node[index % NODE];
     if (shift == 0)
       return sum;
-    first += size;
+    first += level_nodes(room, shift);
   }
 }
 
@@ -794,20 +784,12 @@ static ALWAYS_INLINE uint32_t tree_find(const tree_space* space, size_t first, u
   uint32_t at = 0;
   uint32_t left = (uint32_t) q;
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    size_t size = level_size(room, shift);
-    const uint32_t* tree = tree_level(space, first, size);
-    RWS_TRUSTED_BOUND(
-      at <= (room - 1) >> shift >> NODE_SHIFT,
-      "the count sought was below the total for the used numbers, before the padding of each level"
-    );
-    const uint32_t* node = tree + (size_t) at * NODE;
-    uint32_t j = node_find(node, left);
-    RWS_TRUSTED_BOUND(j < NODE, "node_find() counts between one and NODE entries since the first sum is zero");
-    left -= node_before(node, j RWS_GHOST(, 1));
-    at = at * NODE + j;
+    const uint32_t* node = tree_node(space, first + at);
+    at = at * NODE + node_find(node, left);
+    left -= node[at % NODE];
     if (shift == 0)
       break;
-    first += size;
+    first += level_nodes(room, shift);
   }
   *before = q - left;
   return at;
@@ -975,7 +957,7 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
     return;
 
   /* a tree over the new room, and the entries it now covers */
-  c->tree = (uint32_t) h->n_trees + 1;
+  c->tree = (uint32_t) (h->n_trees / NODE) + 1;
   h->n_trees = start_tree(&h->trees, h->n_trees, room, top_shift(room), e, kinds);
 }
 
