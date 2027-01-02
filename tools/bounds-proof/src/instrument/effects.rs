@@ -70,6 +70,8 @@ struct Summary {
     sites: Map<usize, Site>,
     sinks: Vec<Sink>,
     exposed: Set<Field>,
+    // the structs that the function names, whatever it does with them
+    names: Set<String>,
     parameters: usize,
     variadic: bool,
     // whether the first parameter is where the result goes
@@ -807,6 +809,9 @@ impl<'a> Module<'a> {
                 if rest.contains('@') {
                     self.named(rest, &mut effects.taken);
                 }
+                for c in rx!(r#"%"?((?:struct|union)\.[-\w.]+)"#).captures_iter(rest) {
+                    scan.summary.names.insert(plain(&c[1]).to_owned());
+                }
                 match op {
                     "store" => {
                         // at the commas that are in no constant expression
@@ -1045,6 +1050,59 @@ impl Effects {
     }
 }
 
+impl Effects {
+    // Whether a struct of one type is, or holds, a struct of another.
+    fn holds(&self, outer: &str, structure: &str) -> bool {
+        outer == structure
+            || self
+                .layouts
+                .get(outer)
+                .is_some_and(|all| all.iter().any(|(s, _)| s == structure))
+    }
+
+    // Whether a function, or one that it can come to, names a struct that
+    // is or holds one of this type. Unlike what a function writes, this
+    // counts what is on the way to an error as well: a read there is as
+    // much a read.
+    fn names(&self, key: &str, structure: &str, seen: &mut Set<String>) -> bool {
+        if !seen.insert(key.to_owned()) {
+            return false;
+        }
+        let Some(f) = self.functions.get(key) else {
+            return false;
+        };
+        f.names.iter().any(|s| self.holds(s, structure))
+            || f.sites
+                .values()
+                .any(|site| self.site_names(site, structure, seen))
+    }
+
+    fn site_names(&self, site: &Site, structure: &str, seen: &mut Set<String>) -> bool {
+        let through = |n: usize, seen: &mut Set<String>| {
+            self.taken.iter().any(|key| {
+                self.functions.get(key).is_some_and(|f| {
+                    (f.parameters == n || f.variadic && f.parameters <= n)
+                        && self.names(key, structure, seen)
+                })
+            })
+        };
+        let all = |seen: &mut Set<String>| {
+            self.taken
+                .iter()
+                .any(|key| self.names(key, structure, seen))
+        };
+        match &site.callee {
+            Callee::Direct(key) if self.names(key, structure, seen) => return true,
+            Callee::Indirect(n) if through(*n, seen) => return true,
+            _ => (),
+        }
+        site.hands
+            .iter()
+            .any(|key| self.names(key, structure, seen))
+            || site.anything && all(seen)
+    }
+}
+
 // What the call at one line of a function can change.
 pub(super) struct Call<'a> {
     closure: &'a Closure,
@@ -1067,6 +1125,32 @@ impl Call<'_> {
 }
 
 impl Library {
+    // Whether the call at one line of a function may read one member of
+    // a struct of this type: it is handed such a struct, or the address of
+    // one of its members, the address of that member is kept somewhere, or
+    // what is called names the struct. A function outside the library is
+    // taken to read only what it is handed, as it is taken to write only
+    // that.
+    pub(super) fn reads(&self, function: &str, index: usize, structure: &str, i: usize) -> bool {
+        let structure = plain(structure);
+        let effects = &self.effects;
+        let Some(site) = effects
+            .functions
+            .get(function)
+            .and_then(|f| f.sites.get(&index))
+        else {
+            return true;
+        };
+        let closure = effects.closure(&self.signatures);
+        let kept = closure
+            .ids
+            .get(&(structure.to_owned(), i))
+            .is_some_and(|&n| has(&closure.exposed, n));
+        kept || site.lends.iter().any(|((s, _), _)| s == structure)
+            || site.passes.iter().any(|(s, _)| effects.holds(s, structure))
+            || effects.site_names(site, structure, &mut Set::default())
+    }
+
     pub(super) fn effects(&self, function: &str, index: usize) -> Option<Call<'_>> {
         let site = self.effects.functions.get(function)?.sites.get(&index)?;
         let closure = self.effects.closure(&self.signatures);

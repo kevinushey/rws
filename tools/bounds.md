@@ -247,6 +247,14 @@ what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
 
+A count and its pointer are set by two statements, and between them the
+note is not so. Where both are in one block of the function, the checker
+looks at the second to see that what is stored has the room, and lets the
+first be. It does that only when nothing between them can go by the note:
+no read of the field that has the note, and no call that is handed the
+struct or can come to a function that names a struct of its type. Otherwise
+the first is checked against what was there before.
+
 A note is made of whole numbers, parameters and fields, with `+ - * / %`,
 `<< >>`, `&`, the comparisons, `&& || !` and `?:`. `NULL` is zero, and
 `sizeof` takes the name of a type. Everything in it is unsigned and 64 bits

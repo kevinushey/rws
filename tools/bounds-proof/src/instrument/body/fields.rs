@@ -220,12 +220,56 @@ impl Body<'_> {
 
     // Paired writes count only if they refer to the same object within
     // this block. A write to the same field of a different object cannot
-    // discharge the obligation.
-    fn later(&self, base: &str, structure: &str, field: &str) -> bool {
+    // discharge the obligation. Nor can one that comes after something
+    // that may go by the notes while the two fields disagree: a read of
+    // the field that has the note, or a call that can read the struct.
+    fn later(&self, base: &str, structure: &str, field: &str, noted: &str) -> bool {
         let base = self.same(base);
-        for line in &self.lines[self.index + 1..] {
+        let of_base = |r: &str| {
+            self.same(r) == base
+                || self
+                    .field_of(r)
+                    .is_some_and(|(object, _, _)| self.same(&object) == base)
+        };
+        let fields = self.module.info.fields(structure);
+        let Some(member) = fields.iter().position(|f| f.0 == noted) else {
+            return false;
+        };
+        for (index, line) in self.lines.iter().enumerate().skip(self.index + 1) {
             if label(line).is_some() {
                 break;
+            }
+            match parts(line) {
+                Some((_, "call", rest)) => {
+                    let note =
+                        rx!(r"@(?:llvm\.|rws_(?:trusted_)?bound\(|rws_room\()").is_match(rest);
+                    let handed = rx!(r"ptr (?:[a-z]+(?:\([^)]*\))? )*(%[-\w.]+)")
+                        .captures_iter(rest)
+                        .any(|c| of_base(&c[1]));
+                    if rest.contains("@llvm.mem")
+                        || !note
+                            && (handed
+                                || self.lib.reads(
+                                    &self.module.key(self.name),
+                                    index,
+                                    structure,
+                                    member,
+                                ))
+                    {
+                        break;
+                    }
+                }
+                Some((_, "load", rest)) => {
+                    let read = rx!(r", ptr (%[-\w.]+)")
+                        .captures(rest)
+                        .and_then(|c| self.field_of(&c[1]));
+                    if read.is_some_and(|(object, ty, i)| {
+                        ty == structure && self.same(&object) == base && i == member
+                    }) {
+                        break;
+                    }
+                }
+                _ => (),
             }
             if let Some(c) = rx!(r"^\s+store .*, ptr (%[-\w.]+)").captures(line) {
                 if let Some((object, ty, index)) = self.field_of(&c[1]) {
@@ -384,7 +428,7 @@ impl Body<'_> {
                         (object.clone(), structure.into(), text.into()),
                         (at, value.into()),
                     );
-                    if !self.later(base, structure, text) {
+                    if !self.later(base, structure, text, field) {
                         let at = self.bounds(value);
                         self.test(at, "0", &format!("moves {field} past its end, to"), None);
                     }
@@ -437,7 +481,7 @@ impl Body<'_> {
                         let n = self.wide(kind, value, false);
                         self.check_pointer(other, &ptr, n, other_ty, None)?;
                     }
-                    "has" if mentions() && !self.later(base, structure, other) => {
+                    "has" if mentions() && !self.later(base, structure, other, other) => {
                         let old = self.expression(text, read, true)?;
                         let new = self.expression(text, changed, true)?;
                         let addr = self.read_field(base, structure, other)?;
@@ -460,7 +504,9 @@ impl Body<'_> {
                         }
                     }
                     "most"
-                        if other != field && mentions() && !self.later(base, structure, other) =>
+                        if other != field
+                            && mentions()
+                            && !self.later(base, structure, other, other) =>
                     {
                         let n = self.expression(text, changed, true)?;
                         let x = self.read_field(base, structure, other)?;
