@@ -980,6 +980,7 @@ static double counted_bits(const coder* c)
   return (double) c->scale + log2(c->totals / c->sizes);
 }
 
+RWS_REQUIRES(h->out_size <= h->out_room) RWS_ENSURES(h->out_size <= h->out_room)
 static void put(rws_contexts* h, uint8_t byte)
 {
   if (h->out_size == h->out_room)
@@ -1026,6 +1027,10 @@ static ALWAYS_INLINE void add_digits(rws_contexts* h, coder* c, int mode)
     c->range <<= 8 * digits;
     return;
   }
+  RWS_TRUSTED_BOUND(
+    c->at <= SIZE_MAX - sizeof(next),
+    "a row takes fewer than 32 bytes, and a column has at most RWS_CONTEXT_MAX_ROWS"
+  );
   if (c->at + sizeof(next) <= c->in_size) {
     memcpy(&next, c->in + c->at, sizeof(next));
     next = __builtin_bswap64(next);
