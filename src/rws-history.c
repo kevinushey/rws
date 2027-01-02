@@ -135,6 +135,7 @@ RWS_LENDS_TO(histories) static void remember_payload(
   }
 
   while (cache->count == RWS_PAYLOAD_SLOTS || cache->used + size > RWS_PAYLOAD_BUDGET) {
+    RWS_TRUSTED_BOUND(cache->count > 0, "'used' is the sizes of the 'count' entries, and 'size' alone is within the budget");
     unsigned oldest = (cache->next + RWS_PAYLOAD_SLOTS - cache->count) % RWS_PAYLOAD_SLOTS;
     rws_payload* entry = &cache->slots[oldest];
     cache->used -= entry->size;
@@ -197,6 +198,7 @@ void rws_release_lender(rws_histories* histories, unsigned* lender)
    them the others share that copy. A column key is the first RWS_KEY_ROWS
    rows, and of a longer dictionary stays a copy of its own, as that of a
    longer vector does: see shares_copy() in rws-columns.c. */
+RWS_TAKES(indices, count * 4) RWS_REQUIRES(start + count <= rows)
 void rws_remember_dictionary_indices(
   rws_histories* histories,
   const void* indices,
@@ -206,6 +208,7 @@ void rws_remember_dictionary_indices(
 ) {
   const uint8_t* data = indices;
   while (count) {
+    RWS_BOUND(RWS_ROOM(data) >= count * 4);
     size_t take = count < RWS_INDEX_PIECE ? count : RWS_INDEX_PIECE;
     void* copy = rws_remember_context_indices(histories, data, rows, start, take);
     if (histories->predict)
