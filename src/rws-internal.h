@@ -574,8 +574,7 @@ typedef struct rws_source {
 #define RWS_PREDICTION_FITS 16
 
 typedef struct rws_row_map {
-  RWS_GHOST(size_t index_room;)
-  uint32_t* index RWS_OWNED RWS_HAS(index_room);
+  uint32_t* index RWS_OWNED RWS_HAS(rows);
   size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
@@ -2784,11 +2783,11 @@ void rws_context_clustered_ids(uint32_t* ids, size_t count);
 RWS_TAKES(data, shape->rows * width) RWS_REQUIRES(width == 4 || width == 8)
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
-size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
-size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
+size_t rws_row_shape(rws_reader* r, unsigned width, const rws_source** source);
+const rws_source* rws_string_row_shape(rws_reader* r);
 void rws_read_pins(rws_reader* r);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
-void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width RWS_GHOST(, size_t n));
+void rws_read_rows(rws_reader* r, uint8_t* data, const rws_source* key, size_t n, unsigned width);
 
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and
    with RWS_HEADER_ENCODING in 'flags' the name of its encoding, which goes

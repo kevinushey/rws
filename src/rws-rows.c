@@ -20,15 +20,16 @@ typedef struct pair {
   size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
 } pair;
 
+/* Keep the count with the allocation. A writer can decline a candidate
+   before allocating an index for it. */
 RWS_REQUIRES(n <= R_XLEN_T_MAX)
-RWS_PRESERVES(map, rows) RWS_PRESERVES(map, source_rows)
-RWS_ENSURES(map->index_room == n)
+RWS_PRESERVES(map, source_rows) RWS_ENSURES(map->rows == n)
 static void allocate_index(rws_row_map* map, size_t n)
 {
   uint32_t* index = realloc(map->index, n * sizeof(uint32_t));
   if (!index)
     rws_no_memory("rws: cannot allocate row map");
-  RWS_GHOST(map->index_room = n;)
+  map->rows = n;
   map->index = index;
 }
 
@@ -67,7 +68,7 @@ static unsigned ordered_mode(const rws_row_map* map)
 }
 
 RWS_TAKES(from, map->source_rows) RWS_TAKES(to, map->rows) RWS_TAKES(table, capacity)
-RWS_REQUIRES(map->rows <= map->index_room && capacity > 0)
+RWS_REQUIRES(capacity > 0)
 static unsigned find_rows(
   rws_row_map* map,
   const uint64_t* from,
@@ -185,7 +186,7 @@ static bool first_row(rws_writer* w, const pair* pairs, unsigned count, unsigned
 /* A filter preserves order. When a permutation search would take too
    much space, compare the columns directly and keep just the index.
    A failed search leaves the ordinary column encodings available. */
-RWS_TAKES(pairs, count) RWS_REQUIRES(map->rows <= map->index_room)
+RWS_TAKES(pairs, count)
 static unsigned ordered_rows(rws_writer* w, rws_row_map* map, const pair* pairs, unsigned count)
 {
   size_t j = 0;
@@ -239,7 +240,6 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const candidate* c, bo
   size_t bytes = (source_rows + rows) * sizeof(uint64_t);
   size_t scratch = search_space(c);
   map->source_rows = source_rows;
-  map->rows = rows;
   if (c->absent)
     return 0;
   if (scratch > ROW_SEARCH_BUDGET) {
@@ -271,19 +271,19 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const candidate* c, bo
 /* A join can leave the rows in place but change several columns, so
    neither alternating set matches. Two unchanged columns suffice to
    try the identity after the usual search fails. */
-RWS_TAKES(pairs, count)
-static unsigned unchanged_rows(rws_row_map* map, const pair* pairs, unsigned count)
+static unsigned unchanged_rows(rws_row_map* map, const candidate* c)
 {
-  if (map->rows != map->source_rows)
+  if (c->rows != c->source_rows)
     return 0;
+  const pair* pairs = c->matches.entries;
   unsigned unchanged = 0;
-  for (unsigned j = 0; j < count; j++) {
+  for (unsigned j = 0; j < c->matches.count; j++) {
     const rws_source* key = pairs[j].key;
-    if (memcmp(key->data, pairs[j].to, map->rows * key->width))
+    if (memcmp(key->data, pairs[j].to, c->rows * key->width))
       continue;
     if (++unchanged < 2)
       continue;
-    allocate_index(map, map->rows);
+    allocate_index(map, c->rows);
     for (size_t i = 0; i < map->rows; i++)
       map->index[i] = (uint32_t) i;
     return BITMAP;
@@ -352,9 +352,11 @@ static bool map_from(rws_writer* w, const candidate* c, const SEXP* items, bool 
   rws_row_map* map = &h->map;
   map->mode = plan_map(w, map, c, partial);
   if (!map->mode && partial)
-    map->mode = unchanged_rows(map, c->matches.entries, c->matches.count);
-  if (!map->mode)
+    map->mode = unchanged_rows(map, c);
+  if (!map->mode) {
+    map->rows = 0;
     return false;
+  }
 
   map->cost = 0;
   map->later = UNKNOWN;
@@ -666,7 +668,6 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
   if (mode > INDEX || length < RWS_KEY_MIN_ROWS || length > rows || length > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
     rws_corrupt("invalid row map dimensions");
   size_t n = (size_t) length;
-  map->rows = n;
   map->source_rows = rows;
   allocate_index(map, n);
   uint32_t* index = map->index;
@@ -695,7 +696,7 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
   return n;
 }
 
-size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
+size_t rws_row_shape(rws_reader* r, unsigned width, const rws_source** source)
 {
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
@@ -706,11 +707,11 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
   if (key->width != width)
     rws_corrupt("invalid row map source");
 
-  *source = key->data;
+  *source = key;
   return read_map(r, key, mode);
 }
 
-size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
+const rws_source* rws_string_row_shape(rws_reader* r)
 {
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
@@ -718,18 +719,18 @@ size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
   if (!h || slot >= h->strings_kept)
     rws_corrupt("invalid row map source");
 
-  *source = (const SEXP*) h->strings[slot].data;
-  return read_map(r, &h->strings[slot], mode);
+  const rws_source* key = &h->strings[slot];
+  read_map(r, key, mode);
+  return key;
 }
 
-void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width RWS_GHOST(, size_t n))
+void rws_read_rows(rws_reader* r, uint8_t* data, const rws_source* key, size_t n, unsigned width)
 {
   const rws_row_map* map = &r->histories.derived->map;
-  RWS_TRUSTED_BOUND(map->rows == n && n <= map->index_room, "read_map() returned the rows of the index it filled");
-  RWS_TRUSTED_BOUND(map->source_rows <= RWS_ROW_BUDGET / width, "cache_source() kept the whole column");
-  RWS_TRUSTED_BOUND(RWS_ROOM(source) >= map->source_rows * width, "rws_row_shape() matched the width and read_map() the rows");
-  rws_gather(data, source, map->index, map->rows, width RWS_GHOST(, map->source_rows));
-  r->unpolled += map->rows * width;
+  if (map->rows != n || map->source_rows > key->bytes / width)
+    rws_corrupt("invalid row map dimensions");
+  rws_gather(data, key->data, map->index, n, width RWS_GHOST(, map->source_rows));
+  r->unpolled += n * width;
   rws_reader_poll(r);
 }
 
@@ -919,8 +920,7 @@ bool rws_plan_selection(
   size_t hashes = (most + longest) * sizeof(uint64_t);
   uint64_t* from = rws_writer_scratch(w, hashes + (capacity + longest) * sizeof(uint32_t));
   rws_row_map map = { 0 };
-  RWS_GHOST(map.index_room = longest;)
-  map.index = (uint32_t*) from + hashes / sizeof(uint32_t) + capacity;
+  uint32_t* index = (uint32_t*) from + hashes / sizeof(uint32_t) + capacity;
 
   /* The newest matrix that every row comes from, or else every column. */
   unsigned slot = 0, mode = 0, tries = 0;
@@ -929,10 +929,12 @@ bool rws_plan_selection(
     slot = k / 2;
     by_columns = k % 2;
     const rws_source* key = &h->keys[slot];
-    map.rows = by_columns ? columns : rows;
     map.source_rows = lines_of(key, width, rows, columns, by_columns, largest);
-    if (map.source_rows)
-      mode = find_lines(&map, key, data, n / map.rows, by_columns, from, &tries);
+    if (!map.source_rows)
+      continue;
+    map.rows = by_columns ? columns : rows;
+    map.index = index;
+    mode = find_lines(&map, key, data, n / map.rows, by_columns, from, &tries);
   }
   if (!mode)
     return false;

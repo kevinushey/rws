@@ -885,7 +885,7 @@ typedef struct atomic_shape {
   union {
     rws_matrix_dimensions matrix;
     const rws_payload* source;
-    const uint8_t* mapped;
+    const rws_source* mapped;
     const rws_mask* mask;
     rws_selection selection;
     rws_product_shape product;
@@ -1021,7 +1021,7 @@ static void read_atomic_data(
   uint8_t kind = tag & RWS_KIND_MASK;
   switch (shape->layout) {
   case RWS_LAYOUT_ROW_MAP:
-    rws_read_rows(r, data, shape->as.mapped, width RWS_GHOST(, n));
+    rws_read_rows(r, data, shape->as.mapped, n, width);
     if (rws_has_feature(r->block_versions, RWS_VERSION_MAPPED_KEYS))
       rws_cache_mapped(&r->histories, data, n, width, x);
     return;
@@ -1814,23 +1814,17 @@ static SEXP read_string_rows(rws_reader* r, uint8_t tag)
   if (!rws_has_feature(r->block_versions, RWS_VERSION_STRING_ROWS))
     rws_corrupt("invalid row map");
 
-  const SEXP* strings;
-  size_t n = rws_string_row_shape(r, &strings);
+  const rws_source* key = rws_string_row_shape(r);
+  const rws_row_map* map = &r->histories.derived->map;
+  size_t n = map->rows, rows = map->source_rows;
+  if (rows > key->bytes / sizeof(SEXP))
+    rws_corrupt("invalid row map dimensions");
+  const uint32_t* index = map->index;
+  const SEXP* source = (const SEXP*) key->data;
   SEXP x = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) n));
   R_xlen_t id = begin(r, x, tag);
-  const uint32_t* index = r->histories.derived->map.index;
-  RWS_GHOST(size_t rows = r->histories.derived->map.source_rows;)
-  RWS_TRUSTED_BOUND(
-    n <= r->histories.derived->map.index_room,
-    "rws_string_row_shape() returns the rows of the map, which read_map() allocated the index for"
-  );
   for (size_t i = 0; i < n; i++) {
     bool ahead = i + 16 < n;
-    const SEXP* source = strings;
-    RWS_TRUSTED_BOUND(
-      RWS_ROOM(source) / sizeof(SEXP) >= rows,
-      "rws_string_row_shape() gave the string column whose length read_map() recorded or checked on reuse"
-    );
     /* as RWS_STRING_BATCH does: the strings can be far apart in memory */
     if (ahead) {
       RWS_TRUSTED_BOUND(index[i + 16] < rows, "read_map() checked or built each index against the source rows");

@@ -80,7 +80,7 @@ static bool band(
       const SEXP* strings = (const SEXP*) t->key->data;
       for (size_t i = 0; i < count; i++) {
         RWS_TRUSTED_BOUND(
-          t->kind == STRING || first + count <= h->map.index_room,
+          t->kind == STRING || first + count <= h->map.rows,
           "a prediction cannot change the row map"
         );
         size_t row = t->kind == STRING ? first + i : h->map.index[first + i];
