@@ -383,13 +383,13 @@ what a function of R's or of the C library is given is large enough.
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
 17,646 of the library's 19,724 checks. The prover settles
 another 1,301, leaving 777 open. With Homebrew clang 23.1.8 the
-corresponding counts are 17,705, 1,223 and 796. They leave 86 and 92
+corresponding counts are 17,711, 1,223 and 790. Both leave 86
 open checks on memory of unknown size.
 
 With `--audit` another 169 checks open on Apple clang and 156 on
-Homebrew clang. That leaves 946 and 952 open, respectively, or
-95.20% and 95.17% proved. The last two columns include both ordinary
-open checks and conditional checks.
+Homebrew clang. That leaves 946 open with each, or 95.20% proved.
+The last two columns include both ordinary open checks and
+conditional checks.
 
 The sizes that reading works with come from a file, so the functions
 that reading can come to matter most. They have 6,229 of the checks:
@@ -418,7 +418,7 @@ The checker still needs to verify all three at the call in
 |---|---:|---:|---:|---:|---:|
 | `rws-api.c` | 300 | 1 | 1 | 1 | 1 |
 | `rws-columns.c` | 421 | 15 | 15 | 16 | 16 |
-| `rws-compat.c` | 301 | 4 | 9 | 5 | 10 |
+| `rws-compat.c` | 301 | 4 | 4 | 5 | 5 |
 | `rws-compress.c` | 1,984 | 45 | 44 | 50 | 48 |
 | `rws-contexts.c` | 1,768 | 119 | 120 | 144 | 143 |
 | `rws-decompress.c` | 438 | 0 | 0 | 0 | 0 |
@@ -445,7 +445,7 @@ The checker still needs to verify all three at the call in
 | `rws-text.c` | 101 | 1 | 1 | 1 | 1 |
 | `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
 | `rws-wrappers.c` | 188 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,647 | 188 | 190 | 226 | 227 |
+| `rws-write.c` | 3,647 | 188 | 189 | 226 | 226 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
