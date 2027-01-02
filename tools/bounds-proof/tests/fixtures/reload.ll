@@ -1,5 +1,3 @@
-; A helper leaves the pointer and the first field of its object alone.
-; The two reads after the call are then from the same address.
 define void @reload(ptr %where, ptr %other) {
 entry:
   %before = load ptr, ptr %where
