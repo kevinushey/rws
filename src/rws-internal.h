@@ -2536,6 +2536,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
 RWS_TAKES(header, RWS_BLOCK_HEADER_MAX) RWS_RETURNS_AT_MOST(RWS_BLOCK_HEADER_MAX)
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
 RWS_ENSURES(b->codec == RWS_CODEC_STORED || b->stored_size > 0)
+RWS_ENSURES(b->size <= RWS_BLOCK_SIZE) RWS_ENSURES(b->filtered_size <= 8 * RWS_BLOCK_SIZE)
 void rws_read_block_header(rws_reader* r, rws_block* b);
 /* What is decompressed into the work area has to fit there, along with what
    unpacking reads past it. Only a block that is in no other can need all of it. */
