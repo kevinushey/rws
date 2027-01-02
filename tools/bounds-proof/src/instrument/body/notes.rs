@@ -119,6 +119,9 @@ impl<'a> Body<'a> {
             address = self.emit(format!("select i1 {null}, ptr @rws.absent, ptr {address}"));
         }
         let value = self.emit(format!("load {kind}, ptr {address}"));
+        if !optional {
+            self.noted(base, structure, i, &address);
+        }
         Ok(if kind == "ptr" {
             self.emit(format!("ptrtoint ptr {value} to i64"))
         } else if kind == "i8" && ty.boolean {
@@ -455,6 +458,7 @@ impl<'a> Body<'a> {
             }
         }
         self.structs_here();
+        self.find_accesses();
         self.entry_lengths()?;
         self.begin_elements()?;
         for i in 0..self.params.len() {

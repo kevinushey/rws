@@ -3,6 +3,7 @@
 mod body;
 mod discovery;
 pub use discovery::Origin;
+mod effects;
 mod expression;
 mod metadata;
 
@@ -40,6 +41,7 @@ pub(crate) struct Library {
     // The functions that something takes the address of, by their type:
     // what a call through a pointer of that type may be to.
     pointed: Map<String, BTreeSet<String>>,
+    effects: effects::Effects,
 }
 
 #[derive(Default)]
@@ -189,6 +191,7 @@ impl<'a> Module<'a> {
     }
 
     pub fn collect(&self, lib: &mut Library) {
+        self.effects(&mut lib.effects);
         for (name, sig) in self.info.signatures() {
             lib.signatures.insert(self.key(name), sig);
         }

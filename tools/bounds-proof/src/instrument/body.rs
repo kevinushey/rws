@@ -1,5 +1,6 @@
 //! Instrument one function. Each pointer has an offset and an object size,
 //! both in bytes. For local pointer slots we track the pair in shadow slots.
+pub(super) mod across;
 mod calls;
 mod elements;
 mod fields;
@@ -69,6 +70,7 @@ pub(super) struct Body<'a> {
     dimensions: Map<String, Set<String>>,
     lengths: Map<(String, String, usize), String>,
     rooms: Vec<(String, String)>,
+    across: across::Across,
     block: String,
     ends: Map<String, String>,
     index: usize,
@@ -170,6 +172,7 @@ impl<'a> Body<'a> {
             dimensions: Map::default(),
             lengths: Map::default(),
             rooms: vec![],
+            across: across::Across::default(),
             block: String::new(),
             ends: Map::default(),
             index: 0,

@@ -13,6 +13,8 @@ pub(super) struct Type {
     pub unsigned: bool,
     pub boolean: bool,
     pub constant: bool,
+    // a pointer to a function
+    pub code: bool,
 }
 
 #[derive(Clone, Default)]
@@ -188,6 +190,7 @@ impl<'a> DebugInfo<'a> {
             unsigned: node.contains("DW_ATE_unsigned"),
             boolean: node.contains("DW_ATE_boolean"),
             constant: pointer && self.node(base).contains("DW_TAG_const_type"),
+            code: pointer && object.starts_with("!DISubroutineType("),
         }
     }
 

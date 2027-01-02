@@ -526,7 +526,8 @@ impl Body<'_> {
             .into_iter()
             .filter(|p| !read.contains(&p.0))
             .collect();
-        let saved = self.unchanged(name, &args, &writable, &initialized)?;
+        let mut saved = self.unchanged(name, &args, &writable, &initialized)?;
+        saved.extend(self.across(name)?);
         if name == "Rf_protect" && args.len() == 1 && args[0].starts_with("ptr ") {
             // PROTECT returns the very same vector, with the same length.
             self.out
