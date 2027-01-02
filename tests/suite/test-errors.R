@@ -1276,6 +1276,20 @@ test_that("truncated input is an error", {
   expect_error(rws_unserialize(with_digest(c(stream, as.raw(0)))), "trailing")
 })
 
+test_that("a persistent name must give an index and end there", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  read <- function(name) {
+    bytes <- serialize(list(new.env()), NULL, refhook = function(x) name)
+    # The two hooks are the global and base environments.
+    native <- as.raw(c(0x9a, 2, 0x03, 0x04, 0))
+    rws_unserialize(with_digest(c(header, native, varints(length(bytes)), bytes, as.raw(0x1f))))
+  }
+  expect_identical(read("0"), list(globalenv()))
+  expect_identical(read("01"), list(baseenv()))
+  for (name in c("", "1x", "2", "18446744073709551616"))
+    expect_error(read(name), "invalid persistent name")
+})
+
 test_that("a run of short string references stops at an unknown or longer id", {
   for (count in c(128L, 16384L)) {
     distinct <- sprintf("ref-%d", seq_len(count))

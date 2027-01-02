@@ -3649,12 +3649,11 @@ static SEXP native_persistent_object(SEXP name, SEXP handle)
   if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1)
     rws_corrupt("invalid persistent name");
 
-  char* stop;
-  const char* text = CHAR(STRING_ELT(name, 0));
-  unsigned long long index = strtoull(text, &stop, 10);
-  const char* end = stop;
-  RWS_TRUSTED_BOUND(RWS_ROOM(end) >= 1, "strtoull() stops at or before the terminating byte of the string");
-  if (end == text || *end != '\0' || index >= (unsigned long long) XLENGTH(in->hooks))
+  SEXP string = STRING_ELT(name, 0);
+  const char* text = CHAR(string);
+  char* end;
+  unsigned long long index = strtoull(text, &end, 10);
+  if (end == text || end != text + LENGTH(string) || index >= (unsigned long long) XLENGTH(in->hooks))
     rws_corrupt("invalid persistent name");
 
   return VECTOR_ELT(in->hooks, (R_xlen_t) index);
