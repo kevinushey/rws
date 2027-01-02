@@ -597,6 +597,29 @@ impl Body<'_> {
         }
     }
 
+    fn below_at_call(
+        &mut self,
+        name: &str,
+        ptr: &str,
+        kind: &str,
+        text: &str,
+        lookup: Lookup<'_>,
+        constant: bool,
+    ) -> Result<String> {
+        let Some((actual, unknown)) = self.limit(ptr, kind) else {
+            return Ok("false".into());
+        };
+        let expected = self.expression(text, lookup, false)?;
+        // A writer can both rely on the bound and write up to it.
+        let cmp = if constant { "ule" } else { "eq" };
+        let fits = self.emit(format!("icmp {cmp} i64 {actual}, {expected}"));
+        self.lend(name, ptr, &actual);
+        Ok(match unknown {
+            Some(unknown) => self.emit(format!("select i1 {unknown}, i1 false, i1 {fits}")),
+            None => fits,
+        })
+    }
+
     pub(super) fn pass_elements(
         &mut self,
         name: &str,
@@ -641,6 +664,7 @@ impl Body<'_> {
             let kind = element_type(ty.bytes.context("expected an integer pointer")?)?;
             let length = length(notes, param)?;
             let lookup = Lookup::Call(sig, args);
+            let first = first.parse::<u64>()?;
             let mut ok = "false".to_owned();
             if let Some(Array {
                 kind: actual,
@@ -649,19 +673,25 @@ impl Body<'_> {
                         pointer,
                         base,
                         count,
-                        checking: true,
+                        checking,
                     },
             }) = self.elements.get(ptr).cloned()
             {
-                if actual == kind
-                    && ty.constant
-                    && self.same(ptr) == pointer
-                    && base == first.parse::<u64>()?
-                {
-                    let through = beside(&pointer, "through");
-                    let flag = beside(&pointer, "valid");
-                    let checked = self.emit(format!("load i64, ptr {through}"));
-                    let valid = self.emit(format!("load i1, ptr {flag}"));
+                if actual == kind && ty.constant && self.same(ptr) == pointer && base == first {
+                    let (checked, valid) = if checking {
+                        let through = beside(&pointer, "through");
+                        let flag = beside(&pointer, "valid");
+                        let checked = self.emit(format!("load i64, ptr {through}"));
+                        let valid = self.emit(format!("load i1, ptr {flag}"));
+                        (checked, valid)
+                    } else {
+                        // Forward only the prefix received by this helper.
+                        let [offset, extent] = self.bounds(&pointer);
+                        ensure!(offset == "0", "expected a range starting at offset zero");
+                        let width = Self::bytes(&kind);
+                        let checked = self.emit(format!("udiv i64 {extent}, {width}"));
+                        (checked, "true".into())
+                    };
                     let need = self.checked_size(length, lookup)?;
                     let enough = self.emit(format!("icmp uge i64 {checked}, {need}"));
                     let expected = self.expression(n, lookup, false)?;
@@ -669,6 +699,10 @@ impl Body<'_> {
                     let both = self.emit(format!("and i1 {enough}, {fits}"));
                     ok = self.emit(format!("and i1 {valid}, {both}"));
                 }
+            } else if first == 0 && ty.constant {
+                // A bound on every element also holds for a prefix. The
+                // ordinary length check covers the bytes of the prefix.
+                ok = self.below_at_call(name, ptr, &kind, n, lookup, true)?;
             }
             self.claim(
                 &ok,
@@ -688,19 +722,8 @@ impl Body<'_> {
             if ptr == "null" {
                 continue;
             }
-            let ok = if let Some((actual, unknown)) = self.limit(ptr, &kind) {
-                let expected = self.expression(text, Lookup::Call(sig, args), false)?;
-                // A writer can both rely on the bound and write up to it.
-                let cmp = if ty.constant { "ule" } else { "eq" };
-                let fits = self.emit(format!("icmp {cmp} i64 {actual}, {expected}"));
-                self.lend(name, ptr, &actual);
-                match unknown {
-                    Some(unknown) => self.emit(format!("select i1 {unknown}, i1 false, i1 {fits}")),
-                    None => fits,
-                }
-            } else {
-                "false".into()
-            };
+            let lookup = Lookup::Call(sig, args);
+            let ok = self.below_at_call(name, ptr, &kind, text, lookup, ty.constant)?;
             self.claim(
                 &ok,
                 &format!("gives {name}() an unproved element bound for '{param}', and so reaches"),

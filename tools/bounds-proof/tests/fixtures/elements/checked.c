@@ -150,3 +150,56 @@ void shifted_check(const uint32_t* ids)
   if (ids[1] - 1 >= 32) return;
   RWS_CHECKED_AT(ids + 1, 0, true); //!
 }
+
+RWS_TAKES(ids, length) RWS_TAKES_RANGE(ids, 0, n) RWS_TAKES(out, n)
+static void gather(const uint32_t* ids, size_t length, uint8_t* out, size_t n)
+{
+  for (size_t i = 0; i < length; i++)
+    out[ids[i]] = 1;
+}
+
+RWS_TAKES(ids, 2) RWS_TAKES_RANGE(ids, 0, 32) RWS_TAKES(out, 32)
+void forward(const uint32_t* ids, uint8_t* out)
+{
+  gather(ids, 1, out, 32);
+  gather(ids, 2, out, 32);
+  gather(ids, 3, out, 32); //!
+}
+
+RWS_TAKES(ids, 2) RWS_TAKES_RANGE(ids, 0, 32) RWS_TAKES(out, 32)
+void shifted_forward(const uint32_t* ids, uint8_t* out)
+{
+  gather(ids + 1, 1, out, 32); //!
+}
+
+RWS_TAKES(ids, 2) RWS_TAKES_RANGE(ids, 0, 32) RWS_TAKES(out, 32)
+void tighter(const uint32_t* ids, uint8_t* out)
+{
+  gather(ids, 2, out, 31); //!
+}
+
+RWS_TAKES(ids, 2) RWS_TAKES_RANGE(ids, 0, 32) RWS_TAKES(out, 32)
+void changed_base(const uint32_t* ids, uint8_t* out)
+{
+  use(ids, 2, out, 32); //!
+}
+
+RWS_TAKES(ids, 2) RWS_TAKES_BELOW(ids, 32) RWS_TAKES(out, 32)
+void below(const uint32_t* ids, uint8_t* out)
+{
+  gather(ids, 1, out, 32);
+  gather(ids + 1, 1, out, 32);
+  gather(ids, 2, out, 31); //!
+}
+
+RWS_TAKES(ids, 2) RWS_TAKES_BELOW(ids, 32) RWS_TAKES(out, 32)
+void not_one_based(const uint32_t* ids, uint8_t* out)
+{
+  use(ids, 2, out, 32); //!
+}
+
+RWS_TAKES(ids, 4) RWS_TAKES_BELOW(ids, 32) RWS_TAKES(out, 32)
+void different_width(const uint16_t* ids, uint8_t* out)
+{
+  gather((const uint32_t*) ids, 2, out, 32); //!
+}

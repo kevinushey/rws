@@ -2277,6 +2277,7 @@ RWS_TAKES(source, n * width) RWS_TAKES(out, n * width) RWS_REQUIRES(width == 4 |
 RWS_REQUIRES(rows > 0 && n == rows * (n / rows)) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 RWS_TAKES(out, n * width) RWS_TAKES(source, rows * width) RWS_TAKES(index, n)
+RWS_TAKES_RANGE(index, 0, rows)
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width
                 RWS_GHOST(, size_t rows));
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask.
