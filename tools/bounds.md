@@ -641,13 +641,13 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--jobs 1 --seconds 10 --stats`, Apple clang 21
-settles 18,793 of the library's 21,070 checks. The prover settles another
-1,736, leaving 541 open. Of those, 39 concern memory of unknown size.
-With `--audit` another 215 checks open, leaving 756 open in all
-(96.41% proved).
+settles 18,799 of the library's 21,082 checks. The prover settles another
+1,751, leaving 532 open. Of those, 39 concern memory of unknown size.
+With `--audit` another 215 checks open, leaving 747 open in all
+(96.46% proved).
 
-The reader and decoders account for **7,188 checks**. Apple clang 21
-leaves 783 of them to the prover and Homebrew clang 23.1.8 leaves 770.
+The reader and decoders account for **7,200 checks**. Apple clang 21
+leaves 796 of them to the prover and Homebrew clang 23.1.8 leaves 782.
 Both runs finish with **zero open checks and zero conditional checks**
 under the assumptions below. To repeat the audit from `tools/bounds-proof`,
 start at all four reader entry points.
@@ -657,11 +657,23 @@ cargo run --release --locked -- --jobs 1 --seconds 10 --audit --stats --from rws
 ```
 
 With the same entry points, `--reach --jobs 1 --seconds 2 --limits`
-flags nine checks as potentially unreachable on both compilers. Four
-are in `add_digits()`, four in `rws_decode_derived()` and one in
-`grow_array()`. Apple clang reported the same nine checks before the
-reductions in trusted bounds. Some proof attempts hit solver limits,
-so this comparison can miss other unreachable checks.
+flags nine checks as potentially unreachable on both compilers. These
+are the same sites as before the reductions in trusted bounds.
+
+- In `add_digits()`, the encoder returns from the fast path when
+  `SHIFTS_AT_ONCE` is defined. The four checks in the scalar encoder
+  are unreachable in that build. The decoder can still use its loop.
+- In `rws_decode_derived()`, both arguments to `isfinite()` are
+  doubles. The macOS macro also has branches for `float` and
+  `long double`. Those four reads are dead in the original IR,
+  before adding any notes.
+- In `grow_array()`, the existing allocation is at most 2^60 bytes
+  under the checker's object size assumption. Doubling it cannot
+  reach the multiplication overflow error on a 64-bit target.
+  The check for a failed `realloc()` is still reachable.
+
+Some reachability attempts hit solver limits, so the comparison can
+miss other unreachable checks.
 
 The earlier audit covered 6,634 checks and left 164 open on Apple
 clang and 176 on Homebrew clang. The new checks include obligations
@@ -669,40 +681,45 @@ at the calls to the decoders. For example, the caller of the matrix
 decoder must supply enough bytes for the declared element count and
 width. The decoder in turn checks its offsets within that buffer.
 
-The library has 167 uses of `RWS_TRUSTED_BOUND()` in 19 C sources.
-Of these, 41 describe the space available through a pointer and 126
-describe values. There are 51 in `rws-read.c`. These counts include each
+The library has 148 uses of `RWS_TRUSTED_BOUND()` in 19 C sources.
+Of these, 38 describe the space available through a pointer and 110
+describe values. There are 40 in `rws-read.c`. These counts include each
 macro definition once. The copy header also has the shared
 `RWS_TRUSTED_PREFIX()` note. The audit takes these claims as given.
 
 The first reader audit with no open checks used 215 trusted bounds.
 Of the 109 added or changed in that work, three were redundant. The
-table tracks the other 106 by the main fact each needs. One older
-pairlist assumption was removed as well.
+table tracks the other 106 by the main fact each needs. Eight older
+assumptions have also been removed.
 
 | What needs proving | Initially | Removed | Remaining |
 |---|---:|---:|---:|
-| Function contracts and state across calls | 39 | 11 | 28 |
-| Pointer extents | 18 | 12 | 6 |
-| Loop invariants, indices and arithmetic | 26 | 12 | 14 |
-| Context model and trees | 23 | 9 | 14 |
-| Total | 106 | 44 | 62 |
+| Function contracts and state across calls | 39 | 14 | 25 |
+| Pointer extents | 18 | 14 | 4 |
+| Loop invariants, indices and arithmetic | 26 | 16 | 10 |
+| Context model and trees | 23 | 12 | 11 |
+| Total | 106 | 56 | 50 |
 
 For example, `block_codes()` returns enough codes for a block.
 Each pointer in `block_keys` now has that block length, checked where
 `resolve()` stores the pointer. The matrix reader checks the space
 available in both a shared dictionary and a newly allocated column.
-The context decoder checks the allocation and initialization of each
-tree level in `start_tree()`. Three subsequent traversals still rely
-on `TREE_LEVEL()` for the remaining space.
+The row map records its row count when allocating the index. Both
+numeric and string columns check that the cached source has enough
+bytes for the rows. The string reader still relies on the range of
+the indices in a saved map, including the one it prefetches.
 
-Other assumptions include the lengths of the pages of the string
-table, the range of previously validated indices and the dimensions
-of a decoded shape. For a partition the reader counts the rows of
-each group, allocates that many slots, then fills them. The checker
-still needs to relate each group's writes to the count from the
-first pass. The QR decoder needs a similar proof for the scalars
-and lookup values of successive columns.
+The context decoder checks the allocation and initialization of each
+tree level in `start_tree()`. Traversals count in nodes. Before forming
+a pointer, `tree_node()` checks that the whole node fits in the backing
+allocation. Which symbol a search can return still depends on the
+model's counts.
+
+For a partition, the checker verifies that every group number is
+in range when counting and placing rows. It still needs to relate
+each group's writes to the number of slots allocated from the first
+pass. The QR decoder needs a similar proof for the scalars and
+lookup values of successive columns.
 
 The table covers the whole library with Apple clang 21. The last
 column includes conditional checks. All remaining open checks are
@@ -717,7 +734,7 @@ call in `find_polynomial()` on the writer side.
 | `rws-columns.c` | 493 | 9 | 9 |
 | `rws-compat.c` | 304 | 5 | 6 |
 | `rws-compress.c` | 2,019 | 43 | 50 |
-| `rws-contexts.c` | 1,919 | 71 | 91 |
+| `rws-contexts.c` | 1,905 | 71 | 91 |
 | `rws-decompress.c` | 446 | 0 | 0 |
 | `rws-derived.c` | 953 | 37 | 40 |
 | `rws-digits.c` | 64 | 3 | 3 |
@@ -729,15 +746,15 @@ call in `find_polynomial()` on the writer side.
 | `rws-history.c` | 202 | 0 | 0 |
 | `rws-io.c` | 1,037 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 |
-| `rws-masks.c` | 173 | 3 | 3 |
+| `rws-masks.c` | 174 | 3 | 3 |
 | `rws-matrix.c` | 581 | 34 | 39 |
 | `rws-policy.c` | 82 | 0 | 0 |
 | `rws-predict.c` | 729 | 12 | 21 |
 | `rws-predictions.c` | 555 | 10 | 12 |
-| `rws-product.c` | 286 | 16 | 17 |
+| `rws-product.c` | 286 | 14 | 16 |
 | `rws-qr.c` | 2,460 | 58 | 124 |
-| `rws-read.c` | 1,880 | 0 | 0 |
-| `rws-rows.c` | 573 | 48 | 57 |
+| `rws-read.c` | 1,923 | 0 | 0 |
+| `rws-rows.c` | 555 | 41 | 49 |
 | `rws-table.c` | 45 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 |
 | `rws-timestamps.c` | 73 | 0 | 0 |
