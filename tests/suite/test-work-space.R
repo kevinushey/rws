@@ -165,26 +165,24 @@ numbered <- function(n, seed = 750) {
   data.frame(value = runif(n), flag = TRUE)
 }
 
-# The rows looked at before a long column is numbered, of four bytes each.
-# They are too few to be given back.
-looked_at <- 4 * 2^14
-
 test_that("the arrays of a long table's context trials are given back once the table is written", {
   scope_compression_test("RWS_CONTEXTS")
   n <- 2^20
   long <- numbered(n)
-  expect_identical(context_space(long), c(released = 8 * n, held = looked_at))
+  # The preliminary sample copies runs directly into the writer's scratch
+  # space, so the context model keeps no array of sample row numbers.
+  expect_identical(context_space(long), c(released = 8 * n, held = 0))
 
   # between the two tables, and not only at the end: what the second takes
   # is still held
   short <- numbered(2^17, seed = 751)
   x <- list(long, short)
-  expect_identical(context_space(x), c(released = 8 * n, held = 8 * 2^17 + looked_at))
+  expect_identical(context_space(x), c(released = 8 * n, held = 8 * 2^17))
   expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
 
   # whatever holds the table, here a list that comes before a vector
   x <- list(list(fit = list(model = long)), runif(1000))
-  expect_identical(context_space(x), c(released = 8 * n, held = looked_at))
+  expect_identical(context_space(x), c(released = 8 * n, held = 0))
 })
 
 test_that("the first uses of a column's values take no room for its other rows", {
@@ -226,7 +224,7 @@ test_that("the arrays of a short table's context trials are kept for the next ta
   scope_compression_test("RWS_CONTEXTS")
   n <- 2^17
   x <- list(numbered(n), numbered(n, seed = 751))
-  expect_identical(context_space(x), c(released = 0, held = 8 * n + looked_at))
+  expect_identical(context_space(x), c(released = 0, held = 8 * n))
 })
 
 test_that("the columns of a table share the arrays of their context trials", {
@@ -235,7 +233,7 @@ test_that("the columns of a table share the arrays of their context trials", {
   n <- 2^20
   x <- data.frame(first = runif(n), second = runif(n), third = runif(n), flag = TRUE)
   # given back once, after the table, and not after each column
-  expect_identical(context_space(x), c(released = 8 * n, held = looked_at))
+  expect_identical(context_space(x), c(released = 8 * n, held = 0))
 })
 
 test_that("the arrays of a trial of steps are given back after a column that tries none", {
