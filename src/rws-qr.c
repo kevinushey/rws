@@ -3855,6 +3855,7 @@ static inline double fit_root(double x)
 /* What the steps start from. Each operation is in a loop of its own, so
    that no compiler makes one of two. */
 RWS_TAKES(x, n) RWS_TAKES(offset, n) RWS_TAKES(weights, n)
+RWS_REQUIRES(n <= XLENGTH(response) && (TYPEOF(response) == INTSXP || TYPEOF(response) == REALSXP))
 static void fit_start(double* x, size_t n, SEXP response, const double* offset, const double* weights)
 {
   if (TYPEOF(response) == INTSXP) {
