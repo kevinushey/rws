@@ -68,6 +68,7 @@ static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
     if (pointers == NULL)
       rws_no_memory("rws: cannot allocate memory");
 
+    RWS_GHOST(r->string_pages_room = (size_t) capacity;)
     r->string_pages = pointers;
     pointers[0] = r->first_strings;
   }
@@ -85,9 +86,15 @@ static void grow_table(rws_reader* r, rws_id_table* table)
     /* Small inputs need just one short vector and no directory. */
     R_xlen_t size = n == 0 ? 64 : 2 * n;
     SEXP page = PROTECT(Rf_allocVector(type, size));
+    RWS_TRUSTED_BOUND(XLENGTH(page) == size, "Rf_allocVector() gives a vector of the length asked for");
     if (type == STRSXP) {
+      RWS_TRUSTED_BOUND(
+        (size_t) n <= r->first_strings_room,
+        "while the table has one page, first_strings points to it, and it has as many strings as the capacity, which is no less than the count"
+      );
       for (R_xlen_t i = 0; i < n; i++)
         SET_STRING_ELT(page, i, r->first_strings[i]);
+      RWS_GHOST(r->first_strings_room = (size_t) size;)
       r->first_strings = STRING_PTR_RO(page);
     } else {
       for (R_xlen_t i = 0; i < n; i++) {
@@ -115,6 +122,10 @@ static void grow_table(rws_reader* r, rws_id_table* table)
 
   SEXP page = PROTECT(Rf_allocVector(type, RWS_PAGE_SIZE));
   SET_VECTOR_ELT(table->pages, index, page);
+  RWS_TRUSTED_BOUND(
+    (size_t) index < r->string_pages_room || type != STRSXP,
+    "grow_directory() gives string_pages a pointer for each element of 'pages', and 'index' is short of that: the directory grows when the pages reach its length"
+  );
   if (type == STRSXP)
     r->string_pages[index] = STRING_PTR_RO(page);
 
