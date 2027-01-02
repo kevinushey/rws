@@ -2456,8 +2456,10 @@ typedef struct rws_reader {
                        target_names and histories.lenders */
   rws_id_table objects;
   rws_id_table strings;
-  const SEXP* first_strings; /* STRING_PTR_RO() of the first page */
-  const SEXP** string_pages RWS_OWNED; /* cached pointers for all pages once there are several */
+  RWS_GHOST(size_t first_strings_room;)
+  const SEXP* first_strings RWS_HAS(first_strings_room); /* STRING_PTR_RO() of the first page */
+  RWS_GHOST(size_t string_pages_room;)
+  const SEXP** string_pages RWS_OWNED RWS_HAS(string_pages_room); /* cached pointers for all pages once there are several */
   uint8_t* object_bits RWS_OWNED RWS_HAS(object_bits_size); /* two per object id: unfinished, and has a node; see open_object() */
   size_t object_bits_size; /* in bytes */
   R_xlen_t* open_ids RWS_OWNED RWS_HAS(open_capacity); /* the ids set there, in the order they were opened */
