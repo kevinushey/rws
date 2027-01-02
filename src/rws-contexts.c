@@ -70,7 +70,7 @@
    only once a column is coded with the key, or the vector could change. */
 typedef struct context_key {
   const uint32_t* ids RWS_POINTS_INTO(copy); /* NULL while they are still to be folded from 'lent' */
-  uint32_t* copy RWS_OWNED; /* the ids that the history owns, or NULL */
+  uint32_t* copy RWS_OWNED RWS_HAS(rows); /* the ids that the history owns, or NULL */
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows RWS_AT_MOST(RWS_CONTEXT_MAX_ROWS);
   unsigned lender;     /* reader only: as in rws_source */
@@ -357,13 +357,16 @@ static void drop_oldest(rws_histories* histories, rws_contexts* h)
 /* Make room for a key of 'rows' ids, and make it the newest. What it
    counts is the same whoever holds the ids, as a reader has to push out
    the same keys. */
-RWS_REQUIRES(rows <= RWS_CONTEXT_MAX_ROWS)
+RWS_REQUIRES(rows <= RWS_CONTEXT_MAX_ROWS) RWS_ENSURES(result->rows == rows)
 static context_key* push_key(rws_histories* histories, size_t rows)
 {
   rws_contexts* h = contexts_of(histories);
   size_t bytes = rows * sizeof(uint32_t);
   while (h->kept >= RWS_CONTEXT_KEYS || h->used + bytes > RWS_CONTEXT_BUDGET)
+  RWS_GHOST({
+    RWS_TRUSTED_BOUND(h->kept > 0, "'used' is what the kept keys count, and 'bytes' alone is within the budget");)
     drop_oldest(histories, h);
+  RWS_GHOST(})
 
   unsigned kept = h->kept;
   memmove(h->keys + 1, h->keys, kept * sizeof(context_key));
@@ -481,11 +484,16 @@ unsigned rws_context_lender(const rws_contexts* h, unsigned i, const void** data
 
 /* The indices of an ordinary string dictionary, 'count' from 'start' of
    'n'. The first piece makes the key. */
+RWS_TAKES(indices, count * 4) RWS_REQUIRES(start + count <= n)
 void* rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count)
 {
   if (!histories->context_keys || !key_rows(n))
     return NULL;
 
+  RWS_TRUSTED_BOUND(
+    start == 0 || histories->contexts->keys[0].rows == n,
+    "the newest key is the one that the first piece of these indices made"
+  );
   uint32_t* ids = start == 0 ? own_ids(push_key(histories, n)) : histories->contexts->keys[0].copy;
   memcpy(ids + start, indices, count * sizeof(uint32_t));
   return ids;

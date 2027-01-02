@@ -208,6 +208,7 @@ void rws_remember_dictionary_indices(
 ) {
   const uint8_t* data = indices;
   while (count) {
+    RWS_BOUND(start + count <= rows);
     RWS_BOUND(RWS_ROOM(data) >= count * 4);
     size_t take = count < RWS_INDEX_PIECE ? count : RWS_INDEX_PIECE;
     void* copy = rws_remember_context_indices(histories, data, rows, start, take);
