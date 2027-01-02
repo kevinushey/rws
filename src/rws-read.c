@@ -2980,6 +2980,10 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
   SEXP cells = VECTOR_ELT(staged, 1);
   SEXP shadowed = VECTOR_ELT(staged, 2);
   const Rbyte* flags = RAW(VECTOR_ELT(staged, 3));
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(flags) >= (size_t) XLENGTH(cells),
+    "read_bindings() makes the cells and the flags equally long, and stage_binding() doubles the two together"
+  );
 
   /* past the last cell is room that the list grew into but did not use */
   R_xlen_t n = 0;
