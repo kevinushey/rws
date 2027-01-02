@@ -550,14 +550,14 @@ void rws_free_columns(rws_columns* columns);
 /* A source in a bounded history. Names are writer-only hints, never
    object references. */
 typedef struct rws_source {
-  const uint8_t* data RWS_POINTS_INTO(copy);
-  uint8_t* copy RWS_OWNED; /* owned until eviction; NULL while 'data' is borrowed */
+  const uint8_t* data RWS_POINTS_INTO(copy) RWS_HAS(bytes);
+  uint8_t* copy RWS_OWNED RWS_HAS(bytes); /* owned until eviction; NULL while 'data' is borrowed */
   unsigned lender; /* reader only: one more than where 'lenders' holds the vector 'data' is in, or zero */
   size_t rows;
   size_t bytes;  /* kept of the key, and copied with it */
-  size_t plain;  /* what a reader keeps of it in a file without RWS_VERSION_LONG_KEYS */
+  size_t plain RWS_AT_MOST(bytes); /* what a reader keeps of it in a file without RWS_VERSION_LONG_KEYS */
   size_t charge; /* counted against the history's budget, at most all of it */
-  unsigned width;
+  unsigned width RWS_WHERE(width == 4 || width == 8);
   uintptr_t name;
   size_t age; /* when it was stored, counting both histories */
   bool pinned;  /* kept until the list in pin_scope ends */
@@ -719,10 +719,13 @@ unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned*
 const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows);
 
 /* 'vector' is what a reader has 'data' in, and NULL for a writer. */
+RWS_TAKES(data, rows * width) RWS_REQUIRES(width == 4 || width == 8)
 void rws_cache_derived(
   rws_histories* histories, const void* data, size_t rows, unsigned width, uintptr_t name, SEXP vector
 );
+RWS_TAKES(data, rows * width) RWS_REQUIRES(width == 4 || width == 8)
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
+RWS_TAKES(strings, rows)
 void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector);
 void rws_snapshot_derived(rws_histories* histories);
 void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector);
@@ -754,6 +757,7 @@ void rws_drop_whole_copy(rws_histories* histories, void* copy);
 /* The copy with only its first 'bytes', which may be elsewhere, once the
    history that asks is the last to hold it. A history that shared a longer
    copy than it refers to gives up the rest this way. */
+RWS_TAKES(copy, bytes) RWS_RETURNS(bytes)
 RWS_GIVES void* rws_shrink_copy(void* copy, size_t bytes);
 /* The bytes that a copy takes, and zero for none. */
 size_t rws_copy_bytes(const void* copy);
@@ -1068,8 +1072,8 @@ typedef struct rws_float32_strides {
 /* Tables recycled along the double vector being written or read: element
    i uses entry (i / step) % entries of each; see rws-derived.c. */
 typedef struct rws_recycled {
-  const double* subtract; /* NULL without one */
-  const double* divide;
+  const double* subtract RWS_HAS(entries); /* NULL without one */
+  const double* divide RWS_HAS(entries);
   size_t step;
   size_t entries; /* zero without tables */
   unsigned key;   /* writer only: the one-based derived key they were found for */
