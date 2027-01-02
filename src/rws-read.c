@@ -1298,6 +1298,23 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
     return i - start;
   }
 
+  /* A single page needs neither a directory lookup nor prefetching.
+     Make that choice once for the whole run. */
+  if (n_strings <= RWS_PAGE_SIZE) {
+    R_xlen_t i = start;
+    for (; i < n; i++) {
+      RWS_BOUND(cur <= end);
+      uint64_t value;
+      const uint8_t* next = peek_varint(cur, end, &value);
+      if (next == NULL || (value != 0 && (!(value & 1) || (value >> 1) >= n_strings)))
+        break;
+      SET_STRING_ELT(x, i, value == 0 ? na : first[value >> 1]);
+      cur = next;
+    }
+    r->cur = cur;
+    return i - start;
+  }
+
   /* The table keeps the strings alive until they are assigned. */
   SEXP batch[RWS_STRING_BATCH];
   bool prefetch = n_strings > RWS_PREFETCH_STRINGS_AFTER &&

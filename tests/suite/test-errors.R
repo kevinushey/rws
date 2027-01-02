@@ -1291,7 +1291,7 @@ test_that("a persistent name must give an index and end there", {
 })
 
 test_that("a run of short string references stops at an unknown or longer id", {
-  for (count in c(128L, 16384L)) {
+  for (count in c(128L, 4096L, 4097L, 16384L)) {
     distinct <- sprintf("ref-%d", seq_len(count))
     x <- c(distinct, rep(distinct[[1L]], 64L))
     bytes <- without_digest(rws_serialize(x, compress = FALSE))

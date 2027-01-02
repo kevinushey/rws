@@ -649,13 +649,13 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--jobs 1 --seconds 10 --stats`, Apple clang 21
-settles 18,930 of the library's 21,227 checks. The prover settles another
-1,769, leaving 528 open. Of those, 39 concern memory of unknown size.
+settles 18,932 of the library's 21,232 checks. The prover settles another
+1,772, leaving 528 open. Of those, 39 concern memory of unknown size.
 With `--audit`, 212 more checks remain conditional, bringing the
 total to 740 open checks (96.51% proved).
 
-The reader and decoders account for **7,315 checks**. Apple clang 21
-leaves 807 of them to the prover and Homebrew clang 23.1.8 leaves 792.
+The reader and decoders account for **7,320 checks**. Apple clang 21
+leaves 810 of them to the prover and Homebrew clang 23.1.8 leaves 795.
 Both runs finish with **zero open checks and zero conditional checks**
 under the assumptions below. To repeat the audit from `tools/bounds-proof`,
 start at all four reader entry points.
@@ -777,7 +777,7 @@ call in `find_polynomial()` on the writer side.
 | `rws-predictions.c` | 531 | 10 | 12 |
 | `rws-product.c` | 311 | 14 | 16 |
 | `rws-qr.c` | 2,465 | 58 | 124 |
-| `rws-read.c` | 1,962 | 0 | 0 |
+| `rws-read.c` | 1,967 | 0 | 0 |
 | `rws-rows.c` | 610 | 40 | 46 |
 | `rws-table.c` | 45 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 |
