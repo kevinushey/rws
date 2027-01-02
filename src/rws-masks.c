@@ -319,21 +319,26 @@ const rws_mask* rws_mask_shape(rws_reader* r, uint8_t kind)
   return &masks->slots[slot];
 }
 
-/* Expand backwards in place until the untouched dense prefix remains. */
+/* Expand backwards in place until the untouched dense prefix remains.
+   When the last dense value is taken, 'from' wraps to SIZE_MAX. The
+   same comparison then stops the loop, leaving only leading gaps. */
 RWS_TAKES(data, m->rows * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(m->rows > 0)
 static inline void expand_width(uint8_t* data, const rws_mask* m, unsigned width)
 {
   uint64_t na = missing_pattern(width);
-  size_t remaining = m->dense;
-  for (size_t i = m->rows; i > remaining; i--) {
-    uint8_t* p = data + (i - 1) * width;
-    if (omitted(m, i - 1))
+  size_t from = m->dense - 1, to = m->rows - 1;
+  while (from < to) {
+    uint8_t* p = data + to * width;
+    if (omitted(m, to))
       memcpy(p, &na, width);
-    else {
-      RWS_TRUSTED_BOUND(remaining > 0, "dense counts the rows not omitted, and this one has yet to be expanded");
-      memcpy(p, data + --remaining * width, width);
-    }
+    else
+      memcpy(p, data + from-- * width, width);
+    to--;
   }
+  if (from == SIZE_MAX)
+    for (size_t i = 0; i <= to; i++)
+      memcpy(data + i * width, &na, width);
 }
 
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* m, unsigned width)
