@@ -308,15 +308,25 @@ static void update_reach(rws_reader* r, rws_reach_node* node)
   size_t depth = 0;
   rws_reach_node* push = node;
 
+  RWS_GHOST(size_t room = reach->stack_capacity;)
+
   for (;;) {
+    RWS_TRUSTED_BOUND(
+      reach->stack_capacity == room,
+      "the loop stores to the stack, the nodes and the entries, which are memory of their own, and not to the reader"
+    );
+    RWS_BOUND(depth <= reach->stack_capacity);
+    RWS_BOUND(push != NULL || depth > 0);
     if (push != NULL) {
       if (depth == reach->stack_capacity)
         reach->stack = grow_array(reach->stack, &reach->stack_capacity, sizeof(*reach->stack));
+      RWS_GHOST(room = reach->stack_capacity;)
       reach->stack[depth++] = (rws_reach_frame) { (size_t) (push - reach->nodes), 0 };
       push->highest = -1;
       push = NULL;
     }
 
+    RWS_TRUSTED_BOUND(reach->stack_capacity == room, "as above: a push stores to the stack and to a node");
     rws_reach_frame* frame = &reach->stack[depth - 1];
     RWS_TRUSTED_BOUND(frame->slot < reach->n_nodes, "each frame was pushed with the place of a node");
     rws_reach_node* current = &reach->nodes[frame->slot];
@@ -397,6 +407,10 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
     node.count++;
   }
 
+  RWS_TRUSTED_BOUND(
+    mark <= reach->pending_capacity,
+    "'mark' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   reach->n_pending = mark;
   if (node.count == 0)
     return;
@@ -2120,6 +2134,7 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   /* each head is complete once the heads after it are */
   while (r->n_open > mark) {
     size_t head = r->n_open - 1;
+    RWS_GHOST(size_t capacity = r->open_capacity;)
     R_xlen_t id = r->open_ids[head];
     if (packed != NULL) {
       rws_unrestored* entry = find_unrestored(r, id);
@@ -2130,6 +2145,10 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
       /* Drop the reservation when nothing has been recorded since. */
       r->n_unrestored--;
     }
+    RWS_TRUSTED_BOUND(
+      r->open_capacity == capacity,
+      "the stores since are to 'unrestored', which is memory of its own, and to n_unrestored"
+    );
     size_t reach = r->open_reach[head];
     close_objects(r, head);
     settle_reach(r, id, reach);
@@ -3088,6 +3107,10 @@ static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  RWS_TRUSTED_BOUND(
+    reach <= r->reach.pending_capacity,
+    "'reach' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   r->reach.n_pending = reach;
   release(r, 2);
   return x;
@@ -3150,6 +3173,10 @@ static RWS_NOINLINE SEXP read_extptr(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  RWS_TRUSTED_BOUND(
+    reach <= r->reach.pending_capacity,
+    "'reach' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   r->reach.n_pending = reach;
   release(r, 1);
   return x;
@@ -3166,6 +3193,10 @@ static RWS_NOINLINE SEXP read_weakref(rws_reader* r, uint8_t tag)
 
   finish(r, x, tag, -1);
   r->open_from = outer;
+  RWS_TRUSTED_BOUND(
+    reach <= r->reach.pending_capacity,
+    "'reach' was n_pending once, and so no more than the capacity, which only note_reach() changes, to more"
+  );
   r->reach.n_pending = reach;
   release(r, 1);
   return x;
