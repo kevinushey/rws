@@ -24,13 +24,17 @@ package build and CI.
 
 - `--only` matches part of a file name. Notes from all files are still
   available to the selected sources.
+- `--jobs N` or `-j N` sets the number of workers for compilation and
+  proof. The default is three quarters of the available CPUs, rounded
+  down, with at least one worker. Use `--jobs 1` to run serially.
+- `--limits` lists each function and the limits it reached on standard
+  error, once across all passes. A limit can apply to just one attempt
+  at a proof. The checker may still settle the check another way.
 - `--quick` stops after clang. Otherwise the Rust prover takes up the
   remaining checks, with up to 30 seconds per function. Use `--seconds`
   to change the limit or `--seconds inf` to remove it. Checks that time
-  runs out on count as unproved. Even with `--seconds inf`, the prover
-  limits how many paths and constraints it expands for a branch. If the
-  expansion is too large, it uses no constraints from that choice. Other
-  facts can still prove the check.
+  runs out on count as unproved. The [other limits](#proof-limits)
+  still apply with `--seconds inf`.
 - `--from` takes function names separated by commas and reports only
   the checks of functions that those can come to. A function counts as
   called by whatever names it, in its code or in a table, so that one
@@ -40,6 +44,31 @@ package build and CI.
 - `--keep DIR` keeps the original, instrumented and optimized LLVM IR.
 - Set `CLANG` or pass `--clang` to select the compiler. Pass additional
   C compiler flags as a single string with `--flags`.
+
+### Proof limits
+
+To see where a reachability check runs into a limit, run
+
+```sh
+cargo run --release --locked -- --reach --jobs 2 --limits
+```
+
+The prover counts alternatives and constraints as it expands a branch.
+If their total exceeds 4,096, it takes no constraints from that choice.
+It drops a polynomial expansion if a product would take more than 1,024
+term pairs, a substitution grows past 1,024 terms, a term would have
+more than 64 factors, or a coefficient grows past 4,096 bits.
+
+Each proof attempt has a budget for solver queries. When pairing lower
+and upper bounds, the solver stops the attempt as soon as the result
+exceeds 120 distinct rows. An incomplete expansion or solver query cannot
+establish a proof.
+
+Each function caches up to 16,384 answers, with room for 262,144 row
+references across the keys. When a new answer would exceed either limit,
+the prover clears the cache to make room for later queries. It skips
+caching a key that is too large on its own. These limits bound individual
+operations. Total memory use also depends on the inputs and worker count.
 
 ### Choosing the next checks to work on
 

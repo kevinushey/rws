@@ -262,15 +262,18 @@ impl<'a> Proof<'a> {
                 .flat_map(Poly::atoms)
                 .any(|a| values.contains_key(&a))
             {
-                ways.retain_mut(|g| {
+                for g in ways.iter_mut() {
                     for p in g {
-                        *p = p.replace(&values);
-                        if p.value().is_some_and(|n| *n < Int::ZERO) {
+                        let Some(replaced) = p.replace(&values, self.limits) else {
                             return false;
+                        };
+                        *p = replaced;
+                        if p.value().is_some_and(|n| *n < Int::ZERO) {
+                            break;
                         }
                     }
-                    true
-                });
+                }
+                ways.retain(|g| !g.iter().any(|p| p.value().is_some_and(|n| *n < Int::ZERO)));
             }
         }
         changed.push(vec![also]);
@@ -305,7 +308,13 @@ impl<'a> Proof<'a> {
             c.defs.get(g).is_some_and(|op| op.text.starts_with("phi "))
                 && !c.loops.contains_key(c.home[g])
         });
-        let replaced: Rows = asked.iter().map(|p| p.replace(&values)).collect();
+        let Some(replaced): Option<Rows> = asked
+            .iter()
+            .map(|p| p.replace(&values, self.limits))
+            .collect()
+        else {
+            return false;
+        };
         self.one(&replaced, &changed, block, depth + usize::from(!again))
     }
 

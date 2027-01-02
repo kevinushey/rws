@@ -9,6 +9,7 @@ use anyhow::{ensure, Context, Result};
 pub use discovery::{Group, Trial};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap as Map, FxHashSet as Set};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,6 +75,8 @@ pub struct Report {
     pub files: Vec<FileReport>,
     pub functions: usize,
     pub proof_time: Duration,
+    /// Source, LLVM function and limit, once across all passes.
+    pub limits: BTreeSet<(String, String, &'static str)>,
 }
 
 #[derive(Clone, Copy)]
@@ -264,6 +267,7 @@ impl<'a> Study<'a> {
                 let more = self.pass(library, options, None, Some(&pending))?;
                 report.proof_time += more.proof_time;
                 report.functions += more.functions;
+                report.limits.extend(more.limits);
                 let mut next = Map::default();
                 for check in more.files {
                     let file = report
@@ -385,15 +389,28 @@ impl<'a> Study<'a> {
         let results: Vec<_> = jobs
             .iter()
             .par_bridge()
-            .map(|&(i, body)| (i, crate::unproved(body, &files[i].clang, options.seconds)))
+            .map(|&(i, body)| {
+                let limits = crate::Limits::default();
+                let left = crate::prove(body, &files[i].clang, options.seconds, &limits);
+                (i, body, left, limits.0.into_inner())
+            })
             .collect();
-        for (i, ids) in results {
+        let mut limits = BTreeSet::new();
+        for (i, body, ids, hit) in results {
             files[i].left.extend(ids);
+            if !hit.is_empty() {
+                let line = body.lines().next().unwrap();
+                let (name, _) = reached::defines(line).context("missing function name")?;
+                for limit in hit {
+                    limits.insert((files[i].name.clone(), name.to_owned(), limit));
+                }
+            }
         }
         Ok(Report {
             files,
             functions: jobs.len(),
             proof_time: start.elapsed(),
+            limits,
         })
     }
 }

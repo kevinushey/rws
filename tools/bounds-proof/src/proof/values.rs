@@ -55,7 +55,12 @@ impl<'a> Proof<'a> {
         let (x, y, bits) = (call.args[0], call.args[1], call.bits);
         let a = self.value(x, bits, depth);
         let b = self.value(y, bits, depth);
-        Some((if product { a.times(&b) } else { a.plus(&b) }, bits))
+        let exact = if product {
+            a.times(&b, self.limits)?
+        } else {
+            a.plus(&b)
+        };
+        Some((exact, bits))
     }
 
     fn worked_out(&mut self, r: &'a str, depth: usize) -> Poly {
@@ -92,8 +97,8 @@ impl<'a> Proof<'a> {
                                 if nuw && x.max(y) < bits && x.abs_diff(y) == 1 {
                                     let k = x.min(y);
                                     return a
-                                        .times(&b.offset(1 - i128::from(k)))
-                                        .scale(&Int::pow2(k));
+                                        .times(&b.offset(1 - i128::from(k)), self.limits)
+                                        .map_or_else(itself, |p| p.scale(&Int::pow2(k)));
                                 }
                             }
                         }
@@ -107,7 +112,9 @@ impl<'a> Proof<'a> {
                                 let unit = &c.defs[earlier];
                                 if unit.op == "shl" && unit.bits == bits && unit.args == ["1", p[1]]
                                 {
-                                    return a.times(&var(c.atom(earlier)));
+                                    return a
+                                        .times(&var(c.atom(earlier)), self.limits)
+                                        .unwrap_or_else(itself);
                                 }
                             }
                         }
@@ -146,7 +153,10 @@ impl<'a> Proof<'a> {
                 } else if op == "add" {
                     a.plus(&b)
                 } else {
-                    a.times(&b)
+                    let Some(product) = a.times(&b, self.limits) else {
+                        return itself();
+                    };
+                    product
                 };
                 if exact
                     || value
@@ -401,12 +411,17 @@ impl<'a> Proof<'a> {
         };
         let mut out = vec![maximum(bits).minus(&itself)];
         let exact = (op == "and").then(|| self.value(r, bits, 0));
+        let limits = self.limits;
         let mut of = |i: usize| self.value(p[i], ins.bits, 0);
         match op {
             // Even if a matrix offset wraps, it cannot exceed the
             // full product plus the row. A sum loses at most one
             // modulus, and a difference can only gain one.
-            "mul" => out.push(of(0).times(&of(1)).minus(&itself)),
+            "mul" => {
+                if let Some(product) = of(0).times(&of(1), limits) {
+                    out.push(product.minus(&itself));
+                }
+            }
             "add" => {
                 let lost = of(0).plus(&of(1)).minus(&itself);
                 out.push(Poly::constant(Int::pow2(bits)).minus(&lost));
@@ -464,7 +479,9 @@ impl<'a> Proof<'a> {
                         && self.bounded(&half.minus(&divided), c.home[r]);
                 if !plain {
                 } else if let Some(by) = by {
-                    let whole = itself.times(&by);
+                    let Some(whole) = itself.times(&by, limits) else {
+                        return out;
+                    };
                     out.push(divided.minus(&whole));
                     out.push(whole.plus(&by).offset(-1).minus(&divided));
                     // A product of x and y divided by a constant c. The
@@ -544,8 +561,10 @@ impl<'a> Proof<'a> {
                         .get(&(bits, p[0], p[1]))
                         .filter(|&&q| op == "urem" && c.leads(c.home[q], c.home[r]));
                     let id = quotient.map_or_else(|| c.atom(&format!("/{r}")), |q| c.atom(q));
-                    let exact = of(0).minus(&itself).minus(&var(id).times(&by));
-                    out.extend([exact.clone(), exact.neg()]);
+                    if let Some(product) = var(id).times(&by, limits) {
+                        let exact = of(0).minus(&itself).minus(&product);
+                        out.extend([exact.clone(), exact.neg()]);
+                    }
                 }
             }
             "umax" => out.extend([itself.minus(&of(0)), itself.minus(&of(1))]),

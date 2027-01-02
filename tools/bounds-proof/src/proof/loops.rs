@@ -44,7 +44,7 @@ impl<'a> Proof<'a> {
                 }
             }
             "sub" => arg(0).minus(&arg(1)),
-            "mul" => arg(0).times(&arg(1)),
+            "mul" => arg(0).times(&arg(1), self.limits).unwrap_or_else(itself),
             "or" if ins.flags.contains("disjoint") => arg(0).plus(&arg(1)),
             "shl" => match Int::unsigned(p[1], bits).and_then(|v| v.as_u32()) {
                 Some(n) if n < bits => arg(0).scale(&Int::pow2(n)),
@@ -115,14 +115,20 @@ impl<'a> Proof<'a> {
             values.insert(turns, if step { var(turns).offset(1) } else { num(0) });
             if let [way] = ways.as_slice() {
                 if let [p] = way.as_slice() {
-                    return proof.reaches(&p.replace(&values), before, head);
+                    return p
+                        .replace(&values, proof.limits)
+                        .is_some_and(|goal| proof.reaches(&goal, before, head));
                 }
             }
-            let ways: Ways = ways
+            let ways: Option<Ways> = ways
                 .iter()
-                .map(|way| way.iter().map(|p| p.replace(&values)).collect())
+                .map(|way| {
+                    way.iter()
+                        .map(|p| p.replace(&values, proof.limits))
+                        .collect()
+                })
                 .collect();
-            proof.reaches_one(&ways, before, head)
+            ways.is_some_and(|ways| proof.reaches_one(&ways, before, head))
         };
         self.suppose(head, &[], &fixed, under);
         let limit = self.shift_limit(head, &phis, turns);
@@ -399,7 +405,7 @@ impl<'a> Proof<'a> {
                 continue;
             }
             let quotient = var(c.atom(&format!("/{r}")));
-            let exact = var(c.atom(r)).minus(&quotient.times(&Poly::constant(Int::pow2(k))));
+            let exact = var(c.atom(r)).minus(&quotient.scale(&Int::pow2(k)));
             found.push(vec![vec![exact.neg(), exact]]);
         }
         self.multiples.insert(head, found.clone());
@@ -508,7 +514,7 @@ impl<'a> Proof<'a> {
                 self.says(b, truth, moved, depth + 1)?,
             );
             let ways = if and == truth {
-                facts::cross(&one, &other)
+                facts::cross(self.limits, &one, &other)
             } else {
                 one.extend(other);
                 one
@@ -564,7 +570,7 @@ impl<'a> Proof<'a> {
                 self.zero(op.args[1], bits, truth, moved, depth + 1),
             );
             if truth {
-                return facts::cross(&one, &other);
+                return facts::cross(self.limits, &one, &other);
             }
             one.extend(other);
             return one;
@@ -853,7 +859,10 @@ impl<'a> Proof<'a> {
             for &r in phis {
                 let a = c.atom(r);
                 if let Some(step) = steps.get(&a) {
-                    let value = starts[&a].plus(&step.times(&counts));
+                    let Some(change) = step.times(&counts, self.limits) else {
+                        continue;
+                    };
+                    let value = starts[&a].plus(&change);
                     let line = var(a).minus(&value);
                     add(line.clone());
                     add(line.neg());
@@ -881,12 +890,15 @@ impl<'a> Proof<'a> {
                 std::rc::Rc::make_mut(&mut kept.terms)
                     .retain(|(m, _)| !m.iter().copied().any(varies));
                 for p in [
-                    &diff,
-                    &kept,
-                    &diff.replace(&by_turns),
-                    &kept.replace(&by_turns),
-                    &next,
-                ] {
+                    Some(&diff),
+                    Some(&kept),
+                    diff.replace(&by_turns, self.limits).as_ref(),
+                    kept.replace(&by_turns, self.limits).as_ref(),
+                    Some(&next),
+                ]
+                .into_iter()
+                .flatten()
+                {
                     if !p.atoms().any(|a| names.contains(&a)) || p.atoms().any(varies) {
                         continue;
                     }
@@ -907,8 +919,8 @@ impl<'a> Proof<'a> {
         if enter.len() == 1 {
             for (a, (low, high)) in ranges {
                 let gone = var(a).minus(&starts[&a]);
-                add(gone.minus(&counts.times(&Poly::constant(low))));
-                add(counts.times(&Poly::constant(high)).minus(&gone));
+                add(gone.minus(&counts.scale(&low)));
+                add(counts.scale(&high).minus(&gone));
             }
         }
         // The loop's own tests come before the pairs. Their number grows
@@ -923,7 +935,15 @@ impl<'a> Proof<'a> {
                     let x = var(a).minus(&starts[&a]);
                     let y = var(b).minus(&starts[&b]);
                     let line = match (steps.get(&a), steps.get(&b)) {
-                        (Some(i), Some(j)) => j.times(&x).minus(&i.times(&y)),
+                        (Some(i), Some(j)) => {
+                            let Some(left) = j.times(&x, self.limits) else {
+                                continue;
+                            };
+                            let Some(right) = i.times(&y, self.limits) else {
+                                continue;
+                            };
+                            left.minus(&right)
+                        }
                         _ => x.minus(&y),
                     };
                     add(line.clone());
@@ -946,7 +966,8 @@ mod tests {
     fn direct_guard_without_solver_budget() {
         let body = include_str!("../../tests/fixtures/countdown.ll").replace("icmp ne", "icmp ugt");
         let code = Code::new(&body, "entry");
-        let mut proof = Proof::new(&code);
+        let limits = Limits::default();
+        let mut proof = Proof::new(&code, &limits);
         proof.work = 0;
         let positive = var(code.atom("%j")).offset(-1);
         assert!(proof.reaches(&positive, "step", "loop"));

@@ -3,6 +3,7 @@ use anyhow::Result;
 use bounds_proof::driver::{self, Compiler, Options, Report};
 use clap::Parser;
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -28,6 +29,12 @@ struct Args {
     /// Write proof and total wall times to stderr
     #[arg(long)]
     timings: bool,
+    /// List the limits reached by each function on stderr
+    #[arg(long)]
+    limits: bool,
+    /// Worker threads for compilation and proof (default: three quarters of available CPUs)
+    #[arg(short, long, value_name = "N")]
+    jobs: Option<NonZeroUsize>,
     /// Run only the Clang stage
     #[arg(long)]
     quick: bool,
@@ -196,6 +203,11 @@ fn run(args: Args) -> Result<ExitCode> {
             );
         }
     }
+    if args.limits {
+        for (file, function, limit) in &results.limits {
+            eprintln!("{file}: {function}() reached the {limit} limit");
+        }
+    }
     if args.timings {
         eprintln!(
             "{} functions, {:.3}s proving, {:.3}s total",
@@ -214,8 +226,9 @@ fn run(args: Args) -> Result<ExitCode> {
 fn main() -> ExitCode {
     let args = Args::parse();
     let cores = std::thread::available_parallelism().map_or(2, usize::from);
+    let jobs = args.jobs.map_or((cores * 3 / 4).max(1), NonZeroUsize::get);
     let result = rayon::ThreadPoolBuilder::new()
-        .num_threads((cores * 3 / 4).max(1))
+        .num_threads(jobs)
         .stack_size(16 << 20)
         .build()
         .map_err(anyhow::Error::from)
@@ -226,5 +239,18 @@ fn main() -> ExitCode {
             eprintln!("{error:#}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_count() {
+        assert!(Args::try_parse_from(["bounds", "--jobs", "0"]).is_err());
+        let args = Args::try_parse_from(["bounds", "-j", "2", "--limits"]).unwrap();
+        assert_eq!(args.jobs.unwrap().get(), 2);
+        assert!(args.limits);
     }
 }

@@ -1,6 +1,7 @@
 //! Sparse integer polynomials. A row p stands for p >= 0. Terms have a
 //! canonical ordering so equivalent constraints share cache entries.
 use crate::integer::Int;
+use crate::Limits;
 use rustc_hash::FxHashMap;
 use smallvec::{smallvec, SmallVec};
 use std::cmp::Ordering;
@@ -10,6 +11,12 @@ use std::rc::Rc;
 pub type Atom = u32;
 pub type Mono = SmallVec<[Atom; 2]>;
 pub type Terms = Rc<Vec<(Mono, Int)>>;
+
+// Repeated squaring can double the degree or the coefficient size even
+// when there is just one term. Never return a partially expanded product.
+const TERMS: usize = 1024;
+const DEGREE: usize = 64;
+const BITS: u64 = 4096;
 
 #[derive(Clone, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Poly(Rc<Polynomial>);
@@ -143,12 +150,25 @@ impl Poly {
         out.extend(a.cloned());
         Self::new(Rc::new(out), at)
     }
-    pub fn times(&self, q: &Self) -> Self {
+    fn checked(self, limits: &Limits) -> Option<Self> {
+        let large = |n: &Int| matches!(n, Int::Large(v) if v.bits() > BITS);
+        if self.len() > TERMS || large(&self.at) || self.terms.iter().any(|(_, c)| large(c)) {
+            limits.hit("polynomial");
+            return None;
+        }
+        Some(self)
+    }
+
+    pub fn times(&self, q: &Self, limits: &Limits) -> Option<Self> {
+        if self.len().saturating_mul(q.len()) > TERMS {
+            limits.hit("polynomial");
+            return None;
+        }
         if let Some(k) = self.value() {
-            return q.scale(k);
+            return q.scale(k).checked(limits);
         }
         if let Some(k) = q.value() {
-            return self.scale(k);
+            return self.scale(k).checked(limits);
         }
         let mut out = self.scale(&q.at);
         out.at = Int::ZERO;
@@ -156,6 +176,10 @@ impl Poly {
         let terms = Rc::make_mut(&mut out.terms);
         for (a, c) in self.terms.iter() {
             for (b, d) in q.terms.iter() {
+                if a.len() + b.len() > DEGREE {
+                    limits.hit("polynomial");
+                    return None;
+                }
                 let mut key = a.clone();
                 key.extend_from_slice(b);
                 key.sort_unstable();
@@ -173,24 +197,24 @@ impl Poly {
                 }
             }
         }
-        out
+        out.checked(limits)
     }
-    pub fn replace(&self, values: &FxHashMap<Atom, Poly>) -> Self {
+    pub fn replace(&self, values: &FxHashMap<Atom, Poly>, limits: &Limits) -> Option<Self> {
         if !self.atoms().any(|a| values.contains_key(&a)) {
-            return self.clone();
+            return Some(self.clone());
         }
         let mut out = Self::constant(self.at.clone());
         for (m, c) in self.terms.iter() {
             let mut part = Self::constant(c.clone());
             for a in m {
                 part = match values.get(a) {
-                    Some(v) => part.times(v),
-                    None => part.times(&var(*a)),
+                    Some(v) => part.times(v, limits)?,
+                    None => part.times(&var(*a), limits)?,
                 };
             }
-            out = out.plus(&part);
+            out = out.plus(&part).checked(limits)?;
         }
-        out
+        Some(out)
     }
     // A common divisor of the nonconstant coefficients can be cancelled
     // if the constant is rounded down. None means always true, -1 false.
@@ -224,11 +248,43 @@ impl Poly {
 mod tests {
     use super::*;
     #[test]
+    fn product_growth() {
+        let sum = |start| {
+            (start..start + 40)
+                .map(var)
+                .reduce(|p, q| p.plus(&q))
+                .unwrap()
+        };
+        let limits = Limits::default();
+        let (a, b) = (sum(0), sum(40));
+        assert!(a.times(&b, &limits).is_none());
+        let xy = var(0).times(&var(1), &limits).unwrap();
+        let values = FxHashMap::from_iter([(0, a), (1, b)]);
+        assert!(xy.replace(&values, &limits).is_none());
+        assert!(limits.0.borrow().contains("polynomial"));
+    }
+
+    #[test]
+    fn single_term_growth() {
+        let limits = Limits::default();
+        let mut x = var(0);
+        for _ in 0..DEGREE.ilog2() {
+            x = x.times(&x, &limits).unwrap();
+        }
+        assert!(x.times(&x, &limits).is_none());
+        let large = Poly::constant(Int::pow2(BITS as u32 / 2));
+        assert!(large.times(&large, &limits).is_none());
+    }
+
+    #[test]
     fn products_and_rounding() {
         let (x, y) = (var(0), var(1));
+        let limits = Limits::default();
         assert_eq!(
-            x.plus(&y).times(&x.minus(&y)),
-            x.times(&x).minus(&y.times(&y))
+            x.plus(&y).times(&x.minus(&y), &limits).unwrap(),
+            x.times(&x, &limits)
+                .unwrap()
+                .minus(&y.times(&y, &limits).unwrap())
         );
         assert_eq!(
             x.scale(&Int::Small(3)).offset(-4).tight(),

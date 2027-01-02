@@ -12,6 +12,7 @@ use crate::integer::Int;
 use crate::ir::{Code, End};
 use crate::poly::{num, var, Atom, Mono, Poly};
 use crate::solver::{self, Example};
+use crate::Limits;
 use rustc_hash::{FxHashMap as Map, FxHashSet as Set};
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -23,12 +24,15 @@ type Atoms = BTreeSet<Atom>;
 type Values = Map<Atom, Poly>;
 type Moved<'a> = Map<&'a str, Atom>;
 
-// Exceeding any of these limits leaves an obligation open.
+// Limits on the search for a proof.
 const ROUNDS: usize = 4;
 const WORK: usize = 1000;
 const CASES: usize = 24;
 const LOOPS: usize = 2;
 const EXAMPLES: usize = 40;
+// Bound the number of keys as well as the row references they retain.
+const CACHE_ENTRIES: usize = 16_384;
+const CACHE_ROWS: usize = 262_144;
 const DEPTH: usize = 3;
 // Ways into a block, for a proof by each of them where no register differs.
 const JOINS: usize = 4;
@@ -61,6 +65,7 @@ struct Layer<'a> {
 
 pub struct Proof<'a> {
     code: &'a Code<'a>,
+    limits: &'a Limits,
     split: Map<&'a str, &'a str>,
     // Whether the proof at hand is by each way into a block.
     ways: bool,
@@ -73,6 +78,7 @@ pub struct Proof<'a> {
     met: Set<Key<'a>>,
     work: usize,
     answers: Map<(bool, Rows), bool>,
+    cache_rows: usize,
     examples: Vec<Example>,
     start: Instant,
     seconds: f64,
@@ -80,9 +86,10 @@ pub struct Proof<'a> {
 }
 
 impl<'a> Proof<'a> {
-    pub fn new(code: &'a Code<'a>) -> Self {
+    pub fn new(code: &'a Code<'a>, limits: &'a Limits) -> Self {
         Self {
             code,
+            limits,
             split: Map::default(),
             ways: false,
             missed: Map::default(),
@@ -93,6 +100,7 @@ impl<'a> Proof<'a> {
             met: Set::default(),
             work: WORK,
             answers: Map::default(),
+            cache_rows: 0,
             examples: vec![],
             start: Instant::now(),
             seconds: f64::INFINITY,
@@ -133,6 +141,7 @@ impl<'a> Proof<'a> {
 
     fn contradicts(&mut self, constraints: &[Poly], multiply: bool) -> bool {
         if self.work == 0 {
+            self.limits.hit("solver query");
             self.met.insert(Key::Over);
             return false;
         }
@@ -142,6 +151,7 @@ impl<'a> Proof<'a> {
 
     fn answer(&mut self, constraints: &[Poly], multiply: bool) -> bool {
         if self.start.elapsed().as_secs_f64() > self.seconds {
+            self.limits.hit("time");
             self.late = true;
             return false;
         }
@@ -155,7 +165,7 @@ impl<'a> Proof<'a> {
         let mut extra;
         let rows = if multiply {
             extra = constraints.to_vec();
-            extra.extend(Self::products(constraints));
+            extra.extend(self.products(constraints));
             &extra[..]
         } else {
             constraints
@@ -164,9 +174,22 @@ impl<'a> Proof<'a> {
             self.examples[..=i].rotate_right(1);
             false
         } else {
-            solver::contradicts(rows, &mut self.examples)
+            solver::contradicts(rows, &mut self.examples, self.limits)
         };
         self.examples.truncate(EXAMPLES);
+        // Deduplication can leave a large allocation behind. Charge its
+        // full capacity. Later checks often share queries with one another
+        // but not with the first checks of a large function.
+        let cost = key.1.capacity();
+        if self.answers.len() == CACHE_ENTRIES || cost > CACHE_ROWS - self.cache_rows {
+            self.limits.hit("answer cache");
+            if cost > CACHE_ROWS {
+                return answer;
+            }
+            self.answers.clear();
+            self.cache_rows = 0;
+        }
+        self.cache_rows += cost;
         self.answers.insert(key, answer);
         answer
     }
@@ -211,5 +234,54 @@ impl<'a> Proof<'a> {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_product_stays_symbolic() {
+        // The product exceeds the degree limit. Both x = 0 and x = 1
+        // are possible, so neither path can be ruled out.
+        let body = include_str!("../tests/fixtures/power.ll");
+        let limits = Limits::default();
+        let asked = Set::from_iter([1, 2]);
+        let left = crate::prove(body, &asked, f64::INFINITY, &limits);
+        assert_eq!(left, BTreeSet::from([1, 2]));
+        assert!(limits.0.borrow().contains("polynomial"));
+    }
+
+    #[test]
+    fn cache_stops_growing() {
+        let code = Code::default();
+        let limits = Limits::default();
+        let mut proof = Proof::new(&code, &limits);
+        for i in 0..CACHE_ENTRIES {
+            assert!(proof.answer(&[num(-1 - i as i128)], false));
+        }
+        assert_eq!(proof.answers.len(), CACHE_ENTRIES);
+        assert!(!proof.answer(&[num(1)], false));
+        assert_eq!(proof.answers.len(), 1);
+        assert_eq!(proof.cache_rows, 1);
+        assert!(limits.0.borrow().contains("answer cache"));
+    }
+
+    #[test]
+    fn cache_counts_allocated_rows() {
+        let code = Code::default();
+        let limits = Limits::default();
+        let mut proof = Proof::new(&code, &limits);
+        assert!(proof.answer(&vec![num(-1); CACHE_ROWS], false));
+        assert_eq!(proof.cache_rows, CACHE_ROWS);
+        // An oversized key cannot be cached, even in an empty cache.
+        assert!(proof.answer(&vec![num(-2); CACHE_ROWS + 1], false));
+        assert_eq!(proof.cache_rows, CACHE_ROWS);
+        assert!(proof.answer(&[num(-1)], false));
+        assert_eq!(proof.cache_rows, CACHE_ROWS);
+        assert!(proof.answer(&[num(-2), num(-2)], false));
+        assert_eq!(proof.cache_rows, 2);
+        assert_eq!(proof.answers.len(), 1);
     }
 }

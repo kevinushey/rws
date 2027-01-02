@@ -39,7 +39,9 @@ impl<'a> Proof<'a> {
         depth: usize,
     ) -> bool {
         let split = std::mem::take(&mut self.split);
-        let ways = asked.iter().fold(vec![vec![]], |w, a| facts::cross(&w, a));
+        let ways = asked
+            .iter()
+            .fold(vec![vec![]], |w, a| facts::cross(self.limits, &w, a));
         let result = ways.iter().all(|g| self.one(g, facts, block, depth));
         self.split = split;
         result
@@ -109,7 +111,7 @@ impl<'a> Proof<'a> {
         selected: &Selection,
     ) -> bool {
         let mut chosen = selected.rows.clone();
-        chosen.extend(Self::products(&chosen));
+        chosen.extend(self.products(&chosen));
         if self.contradicts(&chosen, false) {
             return true;
         }
@@ -163,7 +165,7 @@ impl<'a> Proof<'a> {
             }
             let both;
             let ways = if let Some(b) = b {
-                both = facts::cross(a, b);
+                both = facts::cross(self.limits, a, b);
                 &both
             } else {
                 a
@@ -218,7 +220,7 @@ impl<'a> Proof<'a> {
 
     // Lift linear inequalities to products already present, multiplying
     // only by nonnegative terms.
-    pub(super) fn products(chosen: &[Poly]) -> Rows {
+    pub(super) fn products(&self, chosen: &[Poly]) -> Rows {
         let pairs = |rows: &[Poly]| -> BTreeSet<Mono> {
             rows.iter()
                 .flat_map(|p| p.terms.iter())
@@ -253,7 +255,7 @@ impl<'a> Proof<'a> {
                     let factor = Poly::term(rest, Int::ONE);
                     for p in &lines {
                         if p.terms.iter().any(|(t, _)| t[0] == a) {
-                            out.push(p.times(&factor));
+                            out.extend(p.times(&factor, self.limits));
                             if out.len() == solver::LIMIT / 2 {
                                 return out;
                             }

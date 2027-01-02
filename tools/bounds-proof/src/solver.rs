@@ -3,6 +3,7 @@
 //! may miss a proof but cannot establish a contradiction by itself.
 use crate::integer::Int;
 use crate::poly::{num, Mono, Poly, Terms};
+use crate::Limits;
 use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::rc::Rc;
@@ -223,7 +224,7 @@ fn narrow(lines: &mut Lines) -> bool {
     found.into_iter().all(|p| keep(p, lines))
 }
 
-pub fn contradicts(constraints: &[Poly], examples: &mut Vec<Example>) -> bool {
+pub fn contradicts(constraints: &[Poly], examples: &mut Vec<Example>, limits: &Limits) -> bool {
     let mut lines = Lines::default();
     let mut steps = Vec::new();
     for p in constraints {
@@ -285,24 +286,31 @@ pub fn contradicts(constraints: &[Poly], examples: &mut Vec<Example>) -> bool {
                 }
             } else {
                 after.insert(p.terms.clone(), p.at.clone());
+                if after.len() > LIMIT {
+                    limits.hit("solver row");
+                    return false;
+                }
             }
         }
         for (low, i) in &below {
             let under = low.without(*i);
             let b = -&low.terms[*i].1;
-            if !keep(under.clone(), &mut after) {
-                return true;
-            }
-            for (high, j) in &above {
+            let pairs = above.iter().map(|(high, j)| {
                 let over = high.without(*j);
                 let a = &high.terms[*j].1;
-                if !keep(over.scale(&b).add_scaled(&under, a), &mut after) {
+                over.scale(&b).add_scaled(&under, a)
+            });
+            // Include the implicit lower bound of zero. Stop as soon as
+            // there are too many distinct rows, even within one pairing.
+            for row in std::iter::once(under.clone()).chain(pairs) {
+                if !keep(row, &mut after) {
                     return true;
                 }
+                if after.len() > LIMIT {
+                    limits.hit("solver row");
+                    return false;
+                }
             }
-        }
-        if after.len() > LIMIT {
-            return false;
         }
         steps.push((
             best,
@@ -322,19 +330,42 @@ pub fn contradicts(constraints: &[Poly], examples: &mut Vec<Example>) -> bool {
 mod tests {
     use super::*;
     use crate::poly::var;
+
+    #[test]
+    fn stop_during_pairing() {
+        let [x, y, z] = [0, 1, 2].map(var);
+        let mut rows = vec![];
+        // Pairing the last row with the first would find a contradiction,
+        // but only after producing more than LIMIT distinct rows.
+        for i in 2..22 {
+            rows.push(x.plus(&z).minus(&y.scale(&Int::Small(i))));
+            rows.push(y.minus(&x.scale(&Int::Small(i))).minus(&z).offset(1));
+        }
+        rows.push(x.plus(&z).minus(&y.scale(&Int::Small(22))));
+        rows.push(y.minus(&x.plus(&z).scale(&Int::Small(22))).offset(-1));
+        let limits = Limits::default();
+        let mut examples = vec![];
+        let pair = [rows[0].clone(), rows.last().unwrap().clone()];
+        assert!(contradicts(&pair, &mut examples, &limits));
+        assert!(!contradicts(&rows, &mut examples, &limits));
+        assert!(examples.is_empty());
+        assert!(limits.0.borrow().contains("solver row"));
+    }
+
     #[test]
     fn contradiction_and_witness() {
         let (x, y) = (var(0), var(1));
+        let limits = Limits::default();
         let mut examples = Vec::new();
         let mut rows = vec![
             x.minus(&y).offset(-1),
             y.clone().offset(-2),
             x.neg().offset(3),
         ];
-        assert!(!contradicts(&rows, &mut examples));
+        assert!(!contradicts(&rows, &mut examples, &limits));
         assert!(meets(&examples[0], &rows));
         rows.push(y.neg().offset(1));
-        assert!(contradicts(&rows, &mut examples));
+        assert!(contradicts(&rows, &mut examples, &limits));
     }
 
     // n + 63 = low + 2^22 * high + 64 * field, with low <= 63 and
@@ -358,8 +389,9 @@ mod tests {
                 n.neg().offset(limit),
             ]
         };
+        let limits = Limits::default();
         let mut examples = Vec::new();
-        assert!(contradicts(&rows(1 << 20), &mut examples));
-        assert!(!contradicts(&rows((1 << 22) + 64), &mut examples));
+        assert!(contradicts(&rows(1 << 20), &mut examples, &limits));
+        assert!(!contradicts(&rows((1 << 22) + 64), &mut examples, &limits));
     }
 }

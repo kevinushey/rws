@@ -51,5 +51,24 @@ fn only_what_a_function_can_come_to() -> Result<()> {
     assert_eq!(open(&report), BTreeSet::from(["apart"]));
 
     assert!(report.only_from(&sources, &["nothing".into()]).is_err());
+
+    let mut report = compiler.check(
+        &sources,
+        &Options {
+            seconds: 0.0,
+            ..options
+        },
+    )?;
+    assert!(report
+        .limits
+        .iter()
+        .any(|(_, name, why)| name == "start" && *why == "time"));
+    assert!(report
+        .limits
+        .iter()
+        .any(|(_, name, why)| name == "other" && *why == "time"));
+    report.only_from(&sources, &["start".into()])?;
+    assert!(report.limits.iter().any(|(_, name, _)| name == "start"));
+    assert!(report.limits.iter().all(|(_, name, _)| name != "other"));
     Ok(())
 }

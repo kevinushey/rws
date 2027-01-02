@@ -22,7 +22,7 @@ fn local(head: &str) -> bool {
 }
 
 // The name that a line defines, and whether only this source can name it.
-fn defines(line: &str) -> Option<(&str, bool)> {
+pub(super) fn defines(line: &str) -> Option<(&str, bool)> {
     if line.starts_with("define ") {
         let head = line.split('@').next()?;
         Some((named(line).next()?, local(head)))
@@ -108,6 +108,8 @@ impl Report {
             reached.insert(symbol);
         }
 
+        self.limits
+            .retain(|(file, name, _)| reached.contains(&key(file, name)));
         for f in &mut self.files {
             let outside: Set<usize> = f
                 .checks

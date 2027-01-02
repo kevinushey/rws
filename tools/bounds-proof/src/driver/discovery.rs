@@ -174,6 +174,7 @@ impl Compiler {
             base.proof_time += trial.proof_time;
             base.functions += trial.functions;
             trials.push(Trial::compare(candidate.to_string(), &base, &trial));
+            base.limits.extend(trial.limits);
         }
         trials.sort_by_key(|t| (Reverse(t.net()), t.unknown, t.note.clone()));
         Ok((base, trials))
