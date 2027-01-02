@@ -37,8 +37,8 @@
 /* Of a field that is a number: it is never more than this. */
 # define RWS_AT_MOST(n) RWS_BOUNDS_NOTE("most:" RWS_BOUNDS_TEXT(n))
 
-/* A relation between unsigned fields. Set the other fields before the
-   one carrying the note. Changing any of them must keep it true. */
+/* A relation between unsigned fields of one struct. Set the other fields
+   before the one carrying the note. Changing any of them must keep it true. */
 # define RWS_WHERE(claim) RWS_BOUNDS_NOTE("where:" RWS_BOUNDS_TEXT(claim))
 
 /* Of a field: whoever makes the struct sets it, and nothing that is given the
@@ -49,14 +49,20 @@
    does not say, or is NULL. Whoever calls it sees to that. */
 # define RWS_TAKES(p, n) RWS_BOUNDS_NOTE("takes:" #p "=" RWS_BOUNDS_TEXT(n))
 
-/* Of a function: this is so when it is called. Whoever calls it sees to that. */
+/* Of a function: this is so when it is called. Whoever calls it sees to that.
+   A note of a function can name a field of a parameter, and a field further
+   on through a struct or a pointer to one: w->regions.capacity,
+   m->plan->rows. It says by that that the pointers it goes through are not
+   NULL. A field that it names has what the field's own RWS_AT_MOST() and
+   RWS_WHERE() say. */
 # define RWS_REQUIRES(claim) RWS_BOUNDS_NOTE("requires:" RWS_BOUNDS_TEXT(claim))
 
 /* Of a function that can set a fixed number, directly or through a call.
    Zero means it has not been set yet. */
 # define RWS_INITIALIZES(p, field) RWS_REQUIRES(p->field == 0) RWS_BOUNDS_NOTE("initializes:" #p "." #field)
 
-/* The given field has its incoming value on every normal return. */
+/* The given field has its incoming value on every normal return. The field
+   can be one of a struct further on: RWS_PRESERVES(w, plan->rows). */
 # define RWS_PRESERVES(p, field) RWS_BOUNDS_NOTE("preserves:" #p "." #field)
 
 /* Of a function: nothing changes the struct that 'p', a parameter, is to while

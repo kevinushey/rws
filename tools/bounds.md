@@ -222,7 +222,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_INITIALIZES(p, field)` | the function may set the fixed field `p->field` while it is zero |
 | `RWS_TAKES(p, n)` | the function is given `n` elements at `p`, or `NULL` |
 | `RWS_REQUIRES(claim)` | this is so when the function is called |
-| `RWS_PRESERVES(p, field)` | on every normal return, `p->field` has the value it had at entry |
+| `RWS_PRESERVES(p, field)` | on every normal return, `p->field` has the value it had at entry; `field` can go through further structs, as in `RWS_PRESERVES(w, plan->rows)` |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
 | `RWS_RETURNS_NEW` | nothing that is in the memory the function returns is read: it is new, or scratch space that is set again before it is read |
@@ -328,6 +328,20 @@ example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
 only a full block can have a trial. A caller passing `NULL` can supply
 a shorter block.
 
+A note of a function can name a field through more than one struct:
+`RWS_REQUIRES(w->regions.capacity > 0)`, `RWS_TAKES(p, m->plan->rows)`. A
+field on the way that is a struct is that struct. One that is a pointer to a
+struct is read, and the note says by it that the pointer is not `NULL`, as it
+says of a parameter whose field it names. The fields are read again each
+time the note is looked at, so a caller that has changed one of them since
+is reported. A note of a field names fields of its own struct only.
+
+Where a note of a function reads a field, the field has what its own
+`RWS_AT_MOST()` and `RWS_WHERE()` say, as it has where the code reads it.
+So `RWS_REQUIRES(i < s->k)` is enough to read `s->stored[i]` where `k` has
+`RWS_AT_MOST(n)` and `stored` has `RWS_HAS(n)`. This is not done for a
+local struct, whose notes hold only once the fields that they name are set.
+
 A field carrying `RWS_WHERE()` is set after the fields it depends on.
 In a struct initializer, several tags can follow the same length. The
 checker defers the length check until each tag is set, provided no call
@@ -344,6 +358,24 @@ other sources need a matching field contract or a pointer to `const`.
 If no use can change the field, that settles the check. Otherwise the
 checker compares its value on entry and at every normal return. This
 also covers a function that changes the field and restores it.
+
+A field of a struct further away is kept across a call that cannot change
+it: one read through a pointer in another struct (`w->model->count`), one of
+a struct inside another (`w->regions.capacity`), or one read through a local
+pointer that is set in more than one place. The function has to have read
+or set the field on every way to the call. Nothing that the call can reach
+may write that member of that struct type: by name, by a copy over a struct
+that holds it, or through the member's address, which must not have been
+stored anywhere. A call through a pointer can reach every function of the
+library that is named other than to call it and takes as many arguments. A
+function outside the library can write only what it is handed in that call.
+What a function does on the way to an error, from where it does not return,
+does not count. This goes by the type of a struct and not by which struct it
+is, so a call that inserts into one table loses what was known of another.
+
+After a call, the fields that it cannot have changed are stored back. What
+the call set through a field that it was lent, as `grow(h->out,
+&h->out_room, n)` sets `out_room`, is the same after those stores.
 
 The checker follows the same uses to find which buffer dimensions
 stay fixed during a call. For example, a helper can update
@@ -392,6 +424,18 @@ this build, and what comes after a line that is reported.
   struct parameters of a function, its local structs, and a struct that a
   local pointer is to, where the pointer is set once, at the start of the
   function, from a call or a load.
+- For a field of a struct further away, kept across a call: a member is
+  written as a member of its struct type, by a copy over a struct that holds
+  it through a pointer that the function can see is to that type, or
+  through the member's address where that is taken. What is written through
+  a pointer to bytes or to a number that was not made from the member's
+  address is not a struct. A pointer to a function is kept in a variable, a
+  parameter or a field declared as one. A function outside the library, R
+  and the C library included, changes a struct of the library only through
+  what it is handed in that call: a finalizer or a callback that R runs
+  leaves alone the structs that are in use.
+- A note that reads a field through a pointer says that the pointer is not
+  `NULL`. Nothing checks that.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
