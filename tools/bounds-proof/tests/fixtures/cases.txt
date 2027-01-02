@@ -23,3 +23,4 @@ across a field of a struct further away, across a call
 reads a field that a note reads has what its own notes say
 paths a note that goes through more than one struct
 lent what a call sets through a field that it is lent
+wraps the arithmetic of a note, which a check shows not to wrap

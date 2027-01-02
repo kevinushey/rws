@@ -398,9 +398,10 @@ impl Body<'_> {
                     );
                 }
                 "most" => {
-                    let most = self.expression(text, read, true)?;
+                    let (most, wrapped) = self.checked_expression(text, read)?;
                     let n = self.wide(kind, value, false);
-                    let mut ok = self.emit(format!("icmp ule i64 {n}, {most}"));
+                    let ok = self.emit(format!("icmp ule i64 {n}, {most}"));
+                    let mut ok = self.unless(wrapped.as_deref(), ok);
                     if let Some(local) = &local {
                         let unset = self.unset(local, text, "", field);
                         ok = self.emit(format!("or i1 {unset}, {ok}"));
@@ -414,7 +415,7 @@ impl Body<'_> {
                     if let Some(i) = self.next_store(base, structure, text, false) {
                         self.paired = Some((i, field.into(), value.into()));
                     } else {
-                        let n = self.expression(text, read, true)?;
+                        let n = self.checked_size(text, read)?;
                         let unset = local.as_ref().map(|l| self.unset(l, text, "", field));
                         self.check_pointer(field, value, n, ty, unset)?;
                     }
@@ -483,7 +484,7 @@ impl Body<'_> {
                     }
                     "has" if mentions() && !self.later(base, structure, other, other) => {
                         let old = self.expression(text, read, true)?;
-                        let new = self.expression(text, changed, true)?;
+                        let new = self.checked_size(text, changed)?;
                         let addr = self.read_field(base, structure, other)?;
                         let empty = self.emit(format!("icmp eq i64 {addr}, 0"));
                         let fits = self.emit(format!("icmp ule i64 {new}, {old}"));
@@ -508,9 +509,10 @@ impl Body<'_> {
                             && mentions()
                             && !self.later(base, structure, other, other) =>
                     {
-                        let n = self.expression(text, changed, true)?;
+                        let (n, wrapped) = self.checked_expression(text, changed)?;
                         let x = self.read_field(base, structure, other)?;
-                        let mut ok = self.emit(format!("icmp ule i64 {x}, {n}"));
+                        let ok = self.emit(format!("icmp ule i64 {x}, {n}"));
+                        let mut ok = self.unless(wrapped.as_deref(), ok);
                         if let Some(local) = &local {
                             let unset = self.unset(local, text, other, field);
                             ok = self.emit(format!("or i1 {unset}, {ok}"));

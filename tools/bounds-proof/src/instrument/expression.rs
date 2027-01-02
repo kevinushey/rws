@@ -33,6 +33,19 @@ impl Expr {
         }
     }
 
+    // Whether it has a sum, product or shift, which can wrap.
+    pub(super) fn wraps(&self) -> bool {
+        match self {
+            Self::Number(_) | Self::Name(_) | Self::Size(_) => false,
+            Self::Call(_, x) | Self::Not(x) => x.wraps(),
+            Self::Index(x, y) => x.wraps() || y.wraps(),
+            Self::Binary(op, x, y) => {
+                matches!(*op, "add" | "mul" | "shl") || x.wraps() || y.wraps()
+            }
+            Self::Choice(which, x, y) => which.wraps() || x.wraps() || y.wraps(),
+        }
+    }
+
     // Every name in it, with the fields that follow it.
     pub(super) fn names<'a>(&'a self, found: &mut Vec<&'a [String]>) {
         match self {

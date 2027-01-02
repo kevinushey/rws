@@ -3,10 +3,11 @@ RWS_ENSURES_IF_TRUE(b->n >= 4) size_t r1(const buf* b) { return b->n >= 4 ? b->n
 RWS_ENSURES_IF_TRUE(b->n >= 4) size_t r2(const buf* b) { return b->n >= 3 ? b->n : 0; } //!
 int r3(const buf* b) { return r1(b) && b->at ? b->at[3] : 0; }
 int r4(const buf* b) { return r1(b) && b->at ? b->at[4] : 0; } //!
-RWS_ENSURES(result == (n * bits + 7) / 8) size_t packed(size_t n, unsigned bits) { return (n * bits + 7) / 8; }
+RWS_ENSURES(result == (n * bits + 7) / 8) size_t packed0(size_t n, unsigned bits) { return n <= 1000 ? (n * bits + 7) / 8 : 0; } //!
+RWS_REQUIRES(n <= 1000) RWS_ENSURES(result == (n * bits + 7) / 8) size_t packed(size_t n, unsigned bits) { return (n * bits + 7) / 8; }
 RWS_ENSURES(result == (n * bits + 7) / 8) size_t packed2(size_t n, unsigned bits) { return (n * bits + 8) / 8; } //!
-RWS_TAKES(p, (n * 12 + 7) / 8) int r5(const uint8_t* p, size_t n) { size_t k = packed(n, 12); return k ? p[k - 1] : 0; }
-RWS_TAKES(p, (n * 12 + 7) / 8) int r6(const uint8_t* p, size_t n) { size_t k = packed(n, 12); return p[k]; } //!
+RWS_REQUIRES(n <= 1000) RWS_TAKES(p, (n * 12 + 7) / 8) int r5(const uint8_t* p, size_t n) { size_t k = packed(n, 12); return k ? p[k - 1] : 0; }
+RWS_REQUIRES(n <= 1000) RWS_TAKES(p, (n * 12 + 7) / 8) int r6(const uint8_t* p, size_t n) { size_t k = packed(n, 12); return p[k]; } //!
 RWS_ENSURES(result >= n) size_t atleast(size_t n) { if (n < 100) return n + 1; return n; }
 RWS_ENSURES(result >= n) size_t atleast2(size_t n) { return n - 1; } //!
 RWS_TAKES(p, n) int r16(const uint8_t* p, size_t n) { size_t k = atleast(n); return n ? p[n - 1] + (k > 0) : 0; }

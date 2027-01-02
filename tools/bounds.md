@@ -258,9 +258,16 @@ the first is checked against what was there before.
 A note is made of whole numbers, parameters and fields, with `+ - * / %`,
 `<< >>`, `&`, the comparisons, `&& || !` and `?:`. `NULL` is zero, and
 `sizeof` takes the name of a type. Everything in it is unsigned and 64 bits
-wide, and a cast in it changes nothing. A function that returns a number can
-say what the number is: `RWS_ENSURES(result == (n * bits + 7) / 8)` for an
-exact size, `RWS_ENSURES(result >= n)` for the least it can be, and
+wide, and a cast in it changes nothing. Its sums, products and shifts do not
+wrap: each check of a note also shows that of its arithmetic, with the
+numbers that it is checked for, and where the note is taken as given its
+arithmetic is taken not to have wrapped. So a caller whose `n * width` can
+wrap is reported, where it would otherwise pass a small size that the
+function takes for all of it. A difference can wrap, as it does in C.
+
+A function that returns a number can say what the number is:
+`RWS_ENSURES(result == (n * bits + 7) / 8)` for an exact size, which needs a
+requirement that keeps `n * bits + 7` within 64 bits, `RWS_ENSURES(result >= n)` for the least it can be, and
 `RWS_ENSURES(result == 0 || w->size <= n)` for what holds unless it
 returned zero.
 
@@ -452,16 +459,8 @@ this build, and what comes after a line that is reported.
 - A note that reads a field through a pointer says that the pointer is not
   `NULL`. Nothing checks that, so a function that tests the pointer for
   `NULL` must have no such note.
-- The sums, products and shifts of a note do not wrap. Where a note is
-  taken as given (a requirement inside its function, what a function ensures
-  after a call, a field's note where the field is read) its arithmetic is
-  taken not to overflow 64 bits, and where the note is checked nothing
-  checks that. A caller whose `n * width` wraps passes a small size that the
-  function then takes for the whole of it, and a requirement such as
-  `p + 22 <= 44` is met at the call by a `p` below zero that the function
-  then takes never to come. `--reach` shows the second kind. With the
-  arithmetic taken to wrap on both sides, 203 more of the library's checks
-  are open.
+- Where a pointer is `NULL`, the size in its note is not checked, and so
+  neither is whether the arithmetic of that size wraps.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
@@ -526,14 +525,14 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-18,294 of the library's 20,435 checks. The prover settles
-another 1,466, leaving 675 open. With Homebrew clang 23.1.8 the
-corresponding counts are 18,359, 1,401 and 675. Both leave 60
+18,270 of the library's 20,435 checks. The prover settles
+another 1,470, leaving 695 open. With Homebrew clang 23.1.8 the
+corresponding counts are 18,344, 1,397 and 694. Both leave 60
 open checks on memory of unknown size.
 
-With `--audit` another 199 checks open on Apple clang and 200 on
-Homebrew clang. That leaves 874 and 875 open, respectively, or
-95.72% proved with each. The last two columns include both ordinary
+With `--audit` another 211 checks open on Apple clang and 208 on
+Homebrew clang. That leaves 906 and 902 open, respectively, or
+95.57% and 95.59% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
 The sizes that reading works with come from a file, so the functions
@@ -543,8 +542,13 @@ that reading can come to matter most. They have 6,612 of the checks:
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
 ```
 
-Of those, 163 are open after `--audit` with Apple clang and 176 with
-Homebrew clang, or 97.53% and 97.34% proved.
+Of those, 174 are open after `--audit` with Apple clang and 181 with
+Homebrew clang, or 97.37% and 97.26% proved.
+
+About 30 of the open checks are of a product in a note that nothing shows
+to stay within 64 bits: the layout of the QR workspace, `n * width` for a
+matrix and for the vector that `read_atomic()` fills, and what
+`rws_packed_size()` returns. Each needs a bound on one of its factors.
 
 The library has 113 claims with `RWS_TRUSTED_BOUND()` in 16 sources,
 which the checker takes as given. Of these, 28 are about how much
@@ -570,31 +574,31 @@ The checker still needs to verify all three at the call in
 | `rws-compat.c` | 304 | 5 | 5 | 6 | 6 |
 | `rws-compress.c` | 2,008 | 44 | 43 | 52 | 50 |
 | `rws-contexts.c` | 1,798 | 108 | 107 | 132 | 129 |
-| `rws-decompress.c` | 446 | 0 | 0 | 0 | 0 |
+| `rws-decompress.c` | 446 | 1 | 0 | 5 | 0 |
 | `rws-derived.c` | 927 | 36 | 34 | 39 | 36 |
 | `rws-digits.c` | 60 | 5 | 5 | 5 | 5 |
 | `rws-errors.c` | 58 | 0 | 0 | 0 | 0 |
 | `rws-exp.c` | 25 | 0 | 0 | 0 | 0 |
-| `rws-filter.c` | 1,146 | 31 | 30 | 50 | 48 |
+| `rws-filter.c` | 1,146 | 32 | 31 | 51 | 49 |
 | `rws-format.c` | 318 | 1 | 1 | 1 | 1 |
 | `rws-glm.c` | 302 | 8 | 8 | 8 | 8 |
 | `rws-history.c` | 177 | 4 | 4 | 5 | 5 |
 | `rws-io.c` | 1,037 | 2 | 2 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
 | `rws-masks.c` | 166 | 7 | 7 | 7 | 7 |
-| `rws-matrix.c` | 504 | 34 | 33 | 38 | 37 |
+| `rws-matrix.c` | 504 | 37 | 37 | 41 | 41 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
 | `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
 | `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
 | `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
-| `rws-qr.c` | 2,407 | 70 | 72 | 136 | 136 |
-| `rws-read.c` | 1,799 | 21 | 25 | 27 | 40 |
+| `rws-qr.c` | 2,407 | 81 | 83 | 152 | 152 |
+| `rws-read.c` | 1,799 | 24 | 27 | 30 | 42 |
 | `rws-rows.c` | 560 | 50 | 50 | 59 | 59 |
 | `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 | 1 | 1 |
 | `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
 | `rws-wrappers.c` | 192 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,708 | 184 | 184 | 229 | 229 |
+| `rws-write.c` | 3,708 | 185 | 185 | 233 | 233 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
@@ -675,7 +679,9 @@ The checker verifies these lengths when choosing a candidate. A trial
 can return zero to decline, and a constant packed block can still be
 chosen with zero bytes.
 
-Both compilers and the prover settle all 430 checks in
-`rws-decompress.c`. This relies on 14 claims with
+Homebrew clang 23.1.8 and the prover settle all 446 checks in
+`rws-decompress.c`. With Apple clang 21 the bound of the loop in
+`decode_runs()` is left, and four checks that depend on it. This relies on
+15 claims with
 `RWS_TRUSTED_BOUND()` and the notes of functions in other files.
 The checker verifies those notes where the functions are defined.

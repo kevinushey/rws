@@ -333,8 +333,151 @@ impl<'a> Body<'a> {
             .with_context(|| format!("cannot read the note '{text}'"))
     }
 
+    // What a note comes to where it is checked, and whether its arithmetic
+    // wrapped on the way. Where a note is taken as given, its arithmetic is
+    // taken not to wrap, so a check has to show that of the same numbers.
+    pub(super) fn checked_expression(
+        &mut self,
+        text: &str,
+        scope: Lookup,
+    ) -> Result<(String, Option<String>)> {
+        self.watched(|s| s.expression(text, scope, false))
+    }
+
+    // What a note comes to where it is taken as given, and whether its
+    // arithmetic wrapped, for exact() to say that it did not: a flag on the
+    // arithmetic alone tells clang nothing that a later check can use.
+    pub(super) fn given_expression(
+        &mut self,
+        text: &str,
+        scope: Lookup,
+    ) -> Result<(String, Option<String>)> {
+        self.watched(|s| s.expression(text, scope, true))
+    }
+
+    pub(super) fn given_condition(
+        &mut self,
+        text: &str,
+        scope: Lookup,
+    ) -> Result<(String, Option<String>)> {
+        self.watched(|s| s.condition(text, scope, true))
+    }
+
+    // A note that was checked had arithmetic that did not wrap, but where
+    // the check let it pass for another reason, such as a pointer being NULL.
+    pub(super) fn exact(&mut self, wrapped: Option<String>, unless: Option<&str>) {
+        let Some(wrapped) = wrapped else {
+            return;
+        };
+        let mut ok = self.emit(format!("xor i1 {wrapped}, true"));
+        if let Some(unless) = unless {
+            ok = self.emit(format!("select i1 {unless}, i1 true, i1 {ok}"));
+        }
+        self.assume(ok);
+    }
+
+    fn watched(
+        &mut self,
+        emit: impl FnOnce(&mut Self) -> Result<String>,
+    ) -> Result<(String, Option<String>)> {
+        let before = self.wraps.replace(vec![]);
+        let positive = std::mem::replace(&mut self.positive, true);
+        let value = emit(self);
+        self.positive = positive;
+        let wraps = std::mem::replace(&mut self.wraps, before).unwrap_or_default();
+        let mut wrapped: Option<String> = None;
+        for next in wraps {
+            wrapped = Some(match wrapped {
+                Some(any) => self.emit(format!("or i1 {any}, {next}")),
+                None => next,
+            });
+        }
+        Ok((value?, wrapped))
+    }
+
+    // As many elements as a checked note says, and more than anything has
+    // where its arithmetic wrapped.
+    pub(super) fn checked_size(&mut self, text: &str, scope: Lookup) -> Result<String> {
+        let (n, wrapped) = self.checked_expression(text, scope)?;
+        Ok(match wrapped {
+            Some(wrapped) => self.emit(format!("select i1 {wrapped}, i64 -1, i64 {n}")),
+            None => n,
+        })
+    }
+
+    // Whether what a checked note claims is so, with arithmetic that did not wrap.
+    pub(super) fn checked_condition(&mut self, text: &str, scope: Lookup) -> Result<String> {
+        let before = self.wraps.replace(vec![]);
+        let ok = self.condition(text, scope, false);
+        let wraps = std::mem::replace(&mut self.wraps, before).unwrap_or_default();
+        let mut ok = ok?;
+        for wrapped in wraps {
+            ok = self.unless(Some(&wrapped), ok);
+        }
+        Ok(ok)
+    }
+
+    // What wrapped since 'from' counts only where 'which' is as 'chosen'
+    // says, as only there does a note come to that arithmetic.
+    fn only(&mut self, from: usize, which: &str, chosen: bool) {
+        let Some(wraps) = &self.wraps else {
+            return;
+        };
+        for i in from..wraps.len() {
+            let wrapped = self.wraps.as_ref().unwrap()[i].clone();
+            let guarded = self.emit(if chosen {
+                format!("select i1 {which}, i1 {wrapped}, i1 false")
+            } else {
+                format!("select i1 {which}, i1 false, i1 {wrapped}")
+            });
+            self.wraps.as_mut().unwrap()[i] = guarded;
+        }
+    }
+
+    pub(super) fn unless(&mut self, wrapped: Option<&str>, ok: String) -> String {
+        match wrapped {
+            // A select, as the claim may be of a number that wrapped.
+            Some(wrapped) => self.emit(format!("select i1 {wrapped}, i1 false, i1 {ok}")),
+            None => ok,
+        }
+    }
+
+    // Whether a sum, product or shift of a note came to more than 64 bits hold.
+    fn wrapped(&mut self, op: &str, a: &str, b: &str, value: &str) -> Option<String> {
+        let (x, constant) = match (a.parse::<u64>(), b.parse::<u64>()) {
+            (_, Ok(c)) => (a, Some(c)),
+            (Ok(c), _) if op != "shl" => (b, Some(c)),
+            _ => (a, None),
+        };
+        Some(match (op, constant) {
+            ("add", Some(c)) => self.emit(format!("icmp ugt i64 {x}, {}", u64::MAX - c)),
+            ("add", None) => self.emit(format!("icmp ult i64 {value}, {a}")),
+            ("mul", Some(0)) => return None,
+            ("mul", Some(c)) => self.emit(format!("icmp ugt i64 {x}, {}", u64::MAX / c)),
+            ("mul", None) => {
+                let zero = self.emit(format!("icmp eq i64 {b}, 0"));
+                let by = self.emit(format!("select i1 {zero}, i64 1, i64 {b}"));
+                let most = self.emit(format!("udiv i64 -1, {by}"));
+                self.emit(format!("icmp ugt i64 {a}, {most}"))
+            }
+            ("shl", Some(c)) if c < 64 => self.emit(format!("icmp ugt i64 {x}, {}", u64::MAX >> c)),
+            ("shl", Some(_)) => "true".into(),
+            ("shl", None) => {
+                let back = self.emit(format!("lshr i64 {value}, {b}"));
+                let lost = self.emit(format!("icmp ne i64 {back}, {a}"));
+                let far = self.emit(format!("icmp ugt i64 {b}, 63"));
+                self.emit(format!("select i1 {far}, i1 true, i1 {lost}"))
+            }
+            _ => return None,
+        })
+    }
+
     fn number(&mut self, expr: &Expr, scope: Lookup, there: bool) -> Result<String> {
-        let value = self.emit_expr(expr, scope, there)?;
+        let positive = self.positive;
+        self.positive = positive && !expr.truth();
+        let value = self.emit_expr(expr, scope, there);
+        self.positive = positive;
+        let value = value?;
         Ok(if expr.truth() {
             self.wide("i1", &value, false)
         } else {
@@ -368,26 +511,61 @@ impl<'a> Body<'a> {
             Expr::Call(name, of) => self.vector(name, of, scope),
             Expr::Index(..) => bail!("an element of an array, where only a size can name one"),
             Expr::Not(x) => {
-                let x = self.truth(x, scope, there)?;
+                let positive = std::mem::replace(&mut self.positive, false);
+                let x = self.truth(x, scope, there);
+                self.positive = positive;
+                let x = x?;
                 Ok(self.emit(format!("xor i1 {x}, true")))
             }
             Expr::Choice(which, x, y) => {
-                let which = self.truth(which, scope, there)?;
-                Ok(if expr.truth() {
-                    let x = self.truth(x, scope, there)?;
-                    let y = self.truth(y, scope, there)?;
-                    self.emit(format!("select i1 {which}, i1 {x}, i1 {y}"))
-                } else {
-                    let x = self.number(x, scope, there)?;
-                    let y = self.number(y, scope, there)?;
-                    self.emit(format!("select i1 {which}, i64 {x}, i64 {y}"))
-                })
+                let positive = std::mem::replace(&mut self.positive, false);
+                let which = self.truth(which, scope, there);
+                self.positive = positive;
+                let which = which?;
+                let kind = if expr.truth() { "i1" } else { "i64" };
+                let arm = |s: &mut Self, of: &Expr, chosen: bool| -> Result<String> {
+                    let from = s.wraps.as_ref().map_or(0, Vec::len);
+                    let value = if kind == "i1" {
+                        s.truth(of, scope, there)?
+                    } else {
+                        s.number(of, scope, there)?
+                    };
+                    s.only(from, &which, chosen);
+                    Ok(value)
+                };
+                let x = arm(self, x, true)?;
+                let y = arm(self, y, false)?;
+                Ok(self.emit(format!("select i1 {which}, {kind} {x}, {kind} {y}")))
             }
             Expr::Binary(op, x, y) => {
                 if matches!(*op, "and" | "or") {
                     let a = self.truth(x, scope, there)?;
+                    let from = self.wraps.as_ref().map_or(0, Vec::len);
                     let b = self.truth(y, scope, there)?;
-                    return Ok(self.emit(format!("{op} i1 {a}, {b}")));
+                    // As C has it, the right side counts only where the left
+                    // does not settle it. Where this part makes the note so
+                    // by being so, a right side that wrapped is one that is
+                    // not so, which is plainer for clang than a test apart.
+                    let after = self.wraps.as_ref().map_or(0, Vec::len);
+                    if self.positive && after > from {
+                        let wraps = self.wraps.as_mut().unwrap().split_off(from);
+                        let mut b = b;
+                        for wrapped in wraps {
+                            b = self.emit(format!("select i1 {wrapped}, i1 false, i1 {b}"));
+                        }
+                        return Ok(self.emit(format!("{op} i1 {a}, {b}")));
+                    }
+                    self.only(from, &a, *op == "and");
+                    if !there || !y.wraps() {
+                        return Ok(self.emit(format!("{op} i1 {a}, {b}")));
+                    }
+                    // A select, as arithmetic that is taken not to wrap is
+                    // poison where it does.
+                    return Ok(self.emit(if *op == "and" {
+                        format!("select i1 {a}, i1 {b}, i1 false")
+                    } else {
+                        format!("select i1 {a}, i1 true, i1 {b}")
+                    }));
                 }
                 let a = self.number(x, scope, there)?;
                 let b = self.number(y, scope, there)?;
@@ -417,7 +595,13 @@ impl<'a> Body<'a> {
                             b
                         };
                         let op = if *op == "bitand" { "and" } else { op };
-                        self.emit(format!("{op}{flags} i64 {a}, {b}"))
+                        let value = self.emit(format!("{op}{flags} i64 {a}, {b}"));
+                        if self.wraps.is_some() {
+                            if let Some(wrapped) = self.wrapped(op, &a, &b, &value) {
+                                self.wraps.as_mut().unwrap().push(wrapped);
+                            }
+                        }
+                        value
                     }
                 })
             }
@@ -498,13 +682,16 @@ impl<'a> Body<'a> {
                 return Ok(range(self.emit(format!("sub nuw i64 {end}, {start}"))));
             }
             if let Some(text) = note.strip_prefix("has:") {
-                let mut n = self.expression(text, scope, true)?;
+                let (mut n, wrapped) = self.given_expression(text, scope)?;
+                let mut none = self.emit(format!("icmp eq ptr {r}, null"));
                 if let Lookup::Field { base, field, .. } = scope {
                     if let Some(local) = self.local(base) {
                         let unset = self.unset(&local, text, field, "");
                         n = self.emit(format!("select i1 {unset}, i64 0, i64 {n}"));
+                        none = self.emit(format!("select i1 {unset}, i1 true, i1 {none}"));
                     }
                 }
+                self.exact(wrapped, Some(&none));
                 let width = ty.bytes.unwrap_or(1);
                 self.at_most(&n, MOST / width);
                 return Ok(range(self.times(n, width, true)));
@@ -579,8 +766,9 @@ impl<'a> Body<'a> {
                 self.incoming.insert(text.to_owned(), before);
             }
             if let Some(text) = note.strip_prefix("requires:") {
-                let cond = self.condition(text, Lookup::Parameters, true)?;
+                let (cond, wrapped) = self.given_condition(text, Lookup::Parameters)?;
                 self.assume(cond);
+                self.exact(wrapped, None);
             }
         }
         Ok(())
@@ -759,9 +947,9 @@ impl<'a> Body<'a> {
                 (first_type(rest).to_owned(), last(rest).to_owned(), signed)
             });
             let said = if kind == "returns" {
-                self.expression(text, Lookup::Parameters, true)
+                self.checked_size(text, Lookup::Parameters)
             } else {
-                self.condition(text, Lookup::Parameters, true)
+                self.checked_condition(text, Lookup::Parameters)
             };
             let result = self.result.take();
             self.returned = None;

@@ -221,7 +221,7 @@ impl Body<'_> {
                 }
                 let checked = match (sig, kind) {
                     (Some(sig), "requires") => self
-                        .condition(text, Lookup::Call(sig, args), false)
+                        .checked_condition(text, Lookup::Call(sig, args))
                         .map(|ok| {
                             self.claim(
                                 &ok,
@@ -251,7 +251,7 @@ impl Body<'_> {
     ) -> Result<()> {
         let (param, text) = note.split_once('=').context("missing size")?;
         let (pos, i) = position(sig, param.trim(), args.len())?;
-        let n = self.expression(text, Lookup::Call(sig, args), false)?;
+        let n = self.checked_size(text, Lookup::Call(sig, args))?;
         let width = sig.params[pos].1.bytes.unwrap_or(1);
         let ptr = argument_value(args[i]);
         if n != "0" && ptr != "null" && !(n == "1" && self.one(ptr, &width.to_string())) {
@@ -454,7 +454,7 @@ impl Body<'_> {
                     incoming.insert(text, self.expression(text, lookup, false)?);
                 }
                 if let Some(text) = note.strip_prefix("requires:") {
-                    let ok = self.condition(text, lookup, false)?;
+                    let ok = self.checked_condition(text, lookup)?;
                     self.claim(
                         &ok,
                         &format!("calls {name}() where what it requires is not so, and so reaches"),
@@ -463,7 +463,7 @@ impl Body<'_> {
             }
             for (param, text) in takes(notes) {
                 let (pos, i) = position(sig, param, named.len())?;
-                let n = self.expression(text, lookup, false)?;
+                let n = self.checked_size(text, lookup)?;
                 let width = sig.params[pos].1.bytes.unwrap_or(1);
                 let ptr = argument_value(args[i]);
                 if n != "0" && ptr != "null" && !(n == "1" && self.one(ptr, &width.to_string())) {
@@ -576,13 +576,17 @@ impl Body<'_> {
                         if !r.is_empty() {
                             self.returned = Some((kind_of.into(), r.into(), sig.result.signed));
                         }
-                        let ok = self.condition(text, lookup, true);
+                        let ok = self.given_condition(text, lookup);
                         self.result = None;
                         self.returned = None;
-                        let mut ok = ok?;
+                        let (mut ok, wrapped) = ok?;
                         if kind == "iftrue" {
                             let so = self.nonzero(kind_of, r)?;
                             ok = self.emit(format!("select i1 {so}, i1 {ok}, i1 true"));
+                            let not = self.emit(format!("xor i1 {so}, true"));
+                            self.exact(wrapped, Some(&not));
+                        } else {
+                            self.exact(wrapped, None);
                         }
                         self.assume(ok);
                     }
@@ -615,7 +619,9 @@ impl Body<'_> {
                         self.assume(ok);
                     }
                     "returns" => {
-                        let n = self.expression(text, lookup, true)?;
+                        let (n, wrapped) = self.given_expression(text, lookup)?;
+                        let none = self.emit(format!("icmp eq ptr {r}, null"));
+                        self.exact(wrapped, Some(&none));
                         let width = self.back(name);
                         self.at_most(&n, MOST / width);
                         let at = range(self.times(n, width, true));

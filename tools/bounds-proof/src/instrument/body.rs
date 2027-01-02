@@ -64,6 +64,12 @@ pub(super) struct Body<'a> {
     incoming: Map<String, Option<String>>,
     started: Map<Start, (Bounds, String)>,
     paired: Option<(usize, String, String)>,
+    // While a note is checked: whether each sum, product and shift of it
+    // so far came to more than 64 bits hold.
+    wraps: Option<Vec<String>>,
+    // Whether the part of a note that is read now makes the note so by
+    // being so: not under a '!', a comparison or the test of a '?:'.
+    positive: bool,
     here: Vec<FieldKey>,
     accessed: Set<String>,
     used: Map<String, Set<String>>,
@@ -166,6 +172,8 @@ impl<'a> Body<'a> {
             incoming: Map::default(),
             started: Map::default(),
             paired: None,
+            wraps: None,
+            positive: true,
             here: vec![],
             accessed: Set::default(),
             used: Map::default(),
