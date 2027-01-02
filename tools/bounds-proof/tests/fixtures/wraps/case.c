@@ -30,3 +30,7 @@ RWS_TAKES(p, 4) int most(const uint8_t* p, size_t all) { return all == 0 || all 
 RWS_TAKES(p, all ? all * 8 : 1) int chosen(const uint8_t* p, size_t all) { return p[0]; }
 RWS_TAKES(p, 16) int first(const uint8_t* p, size_t all) { return all == 0 || all == 2 ? chosen(p, all) : 0; }
 RWS_TAKES(p, 16) int second(const uint8_t* p, size_t all) { return all == 0 || all * 8 == 16 ? chosen(p, all) : 0; } //!
+
+RWS_TAKES(p, n) RWS_REQUIRES(rows > 0 && n == rows * (n / rows)) int whole(const uint8_t* p, size_t n, size_t rows) { return n ? p[0] : 0; }
+RWS_TAKES(p, n) int divided(const uint8_t* p, size_t n, size_t rows) { return rows > 0 && n % rows == 0 ? whole(p, n, rows) : 0; }
+RWS_TAKES(p, n) int uneven(const uint8_t* p, size_t n, size_t rows) { return rows > 0 ? whole(p, n, rows) : 0; } //!

@@ -1000,6 +1000,7 @@ RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_MATRIX) || width == 4 || widt
 RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_CONTEXT) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_ROW_MAP) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8)
+RWS_REQUIRES(width <= 16)
 static void read_atomic_data(
   rws_reader* r,
   const atomic_shape* shape,
@@ -1104,6 +1105,7 @@ RWS_REQUIRES(type == LGLSXP || type >= INTSXP) RWS_REQUIRES(type <= CPLXSXP || w
 RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_LGL) || width == 4)
 RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_INT) || width == 4)
 RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_REAL) || width == 8)
+RWS_REQUIRES(width <= 16)
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
 {
   uint64_t length = rws_get_varint(r);

@@ -263,7 +263,8 @@ wrap: each check of a note also shows that of its arithmetic, with the
 numbers that it is checked for, and where the note is taken as given its
 arithmetic is taken not to have wrapped. So a caller whose `n * width` can
 wrap is reported, where it would otherwise pass a small size that the
-function takes for all of it. A difference can wrap, as it does in C.
+function takes for all of it. `x * (n / x)` is known not to wrap. A
+difference can wrap, as it does in C.
 
 A function that returns a number can say what the number is:
 `RWS_ENSURES(result == (n * bits + 7) / 8)` for an exact size, which needs a
@@ -525,25 +526,25 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-18,270 of the library's 20,435 checks. The prover settles
-another 1,470, leaving 695 open. With Homebrew clang 23.1.8 the
-corresponding counts are 18,344, 1,397 and 694. Both leave 60
+18,282 of the library's 20,445 checks. The prover settles
+another 1,472, leaving 691 open. With Homebrew clang 23.1.8 the
+corresponding counts are 18,355, 1,400 and 690. Both leave 60
 open checks on memory of unknown size.
 
-With `--audit` another 211 checks open on Apple clang and 208 on
-Homebrew clang. That leaves 906 and 902 open, respectively, or
-95.57% and 95.59% proved. The last two columns include both ordinary
+With `--audit` another 212 checks open on Apple clang and 209 on
+Homebrew clang. That leaves 903 and 899 open, respectively, or
+95.58% and 95.60% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
 The sizes that reading works with come from a file, so the functions
-that reading can come to matter most. They have 6,612 of the checks:
+that reading can come to matter most. They have 6,622 of the checks:
 
 ```sh
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
 ```
 
-Of those, 174 are open after `--audit` with Apple clang and 181 with
-Homebrew clang, or 97.37% and 97.26% proved.
+Of those, 172 are open after `--audit` with Apple clang and 180 with
+Homebrew clang, or 97.40% and 97.28% proved.
 
 About 30 of the open checks are of a product in a note that nothing shows
 to stay within 64 bits: the layout of the QR workspace, `n * width` for a
@@ -586,19 +587,19 @@ The checker still needs to verify all three at the call in
 | `rws-io.c` | 1,037 | 2 | 2 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
 | `rws-masks.c` | 166 | 7 | 7 | 7 | 7 |
-| `rws-matrix.c` | 504 | 37 | 37 | 41 | 41 |
+| `rws-matrix.c` | 504 | 36 | 35 | 40 | 39 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
 | `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
 | `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
 | `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
 | `rws-qr.c` | 2,407 | 81 | 83 | 152 | 152 |
-| `rws-read.c` | 1,799 | 24 | 27 | 30 | 42 |
+| `rws-read.c` | 1,809 | 22 | 26 | 28 | 41 |
 | `rws-rows.c` | 560 | 50 | 50 | 59 | 59 |
 | `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 | 1 | 1 |
 | `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
 | `rws-wrappers.c` | 192 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,708 | 185 | 185 | 233 | 233 |
+| `rws-write.c` | 3,708 | 184 | 184 | 233 | 233 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count

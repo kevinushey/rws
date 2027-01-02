@@ -596,7 +596,10 @@ impl<'a> Body<'a> {
                         };
                         let op = if *op == "bitand" { "and" } else { op };
                         let value = self.emit(format!("{op}{flags} i64 {a}, {b}"));
-                        if self.wraps.is_some() {
+                        // x * (n / x) is at most n.
+                        let quotient = |of: &Expr, by: &Expr| matches!(of, Expr::Binary("udiv", _, d) if **d == *by);
+                        let whole = op == "mul" && (quotient(x, y) || quotient(y, x));
+                        if self.wraps.is_some() && !whole {
                             if let Some(wrapped) = self.wrapped(op, &a, &b, &value) {
                                 self.wraps.as_mut().unwrap().push(wrapped);
                             }
