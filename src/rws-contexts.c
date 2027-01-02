@@ -159,7 +159,7 @@ typedef struct loose_trials {
 struct rws_contexts {
   context_key keys[RWS_CONTEXT_KEYS]; /* newest first */
   unsigned kept RWS_AT_MOST(RWS_CONTEXT_KEYS);
-  size_t used; /* the bytes of ids that they count */
+  size_t used RWS_WHERE(kept > 0 || used == 0); /* the bytes of ids that they count */
 
   /* the model, emptied for each vector */
   context* contexts RWS_OWNED RWS_HAS(contexts_room);
@@ -349,8 +349,10 @@ static rws_contexts* contexts_of(rws_histories* histories)
 RWS_REQUIRES(h->kept > 0)
 static void drop_oldest(rws_histories* histories, rws_contexts* h)
 {
-  context_key* oldest = &h->keys[--h->kept];
-  h->used -= oldest->rows * sizeof(uint32_t);
+  unsigned kept = h->kept - 1;
+  context_key* oldest = &h->keys[kept];
+  h->used = kept ? h->used - oldest->rows * sizeof(uint32_t) : 0;
+  h->kept = kept;
   rws_release_lender(histories, &oldest->lender);
   rws_unshare_indices(histories, oldest->copy);
   rws_drop_whole_copy(histories, oldest->copy);
@@ -364,8 +366,10 @@ static context_key* push_key(rws_histories* histories, size_t rows)
 {
   rws_contexts* h = contexts_of(histories);
   size_t bytes = rows * sizeof(uint32_t);
-  while (h->kept > 0 && (h->kept >= RWS_CONTEXT_KEYS || h->used + bytes > RWS_CONTEXT_BUDGET))
+  while (h->kept >= RWS_CONTEXT_KEYS || h->used > RWS_CONTEXT_BUDGET - bytes) {
+    RWS_BOUND(h->kept > 0 || h->used + bytes <= RWS_CONTEXT_BUDGET);
     drop_oldest(histories, h);
+  }
 
   unsigned kept = h->kept;
   memmove(h->keys + 1, h->keys, kept * sizeof(context_key));
