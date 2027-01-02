@@ -1190,6 +1190,7 @@ static inline const uint8_t* peek_varint(const uint8_t* p, const uint8_t* end, u
   uint64_t result = 0;
 
   for (int shift = 0; shift < 35; shift += 7) {
+    RWS_BOUND(p <= end);
     if (p == end)
       return NULL;
 
@@ -1219,6 +1220,7 @@ static bool scattered_strings(const uint8_t* cur, const uint8_t* end)
   uint64_t low = UINT64_MAX;
   uint64_t high = 0;
   for (int i = 0; i < 4; i++) {
+    RWS_BOUND(cur <= end);
     uint64_t value;
     cur = peek_varint(cur, end, &value);
     if (cur == NULL || (value != 0 && !(value & 1)))
@@ -1297,6 +1299,7 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
   int used = 0;
   R_xlen_t i = start;
   for (; i < n; i++) {
+    RWS_BOUND(cur <= end);
     uint64_t value;
     const uint8_t* next = peek_varint(cur, end, &value);
     if (next == NULL)
