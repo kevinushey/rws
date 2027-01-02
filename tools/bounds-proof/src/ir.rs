@@ -53,6 +53,44 @@ pub(crate) fn closing(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+// The ranges that the integer parameters of a function are in, from
+// the line that defines it: what the type holds, or less where the
+// parameter has a range. A value outside its range is only poison,
+// which a function may be given and never look at, but a call that
+// gives poison for a noundef parameter has no meaning. A range that
+// wraps as unsigned is left out.
+fn ranges(head: &str) -> Map<&str, (i128, i128)> {
+    let mut found = Map::default();
+    let name = rx!(r#"@(?:"[^"]*"|[-\w.$]+)\("#);
+    let Some(start) = name.find(head).map(|m| m.end()) else {
+        return found;
+    };
+    let Some(end) = closing(head, start - 1) else {
+        return found;
+    };
+    let integer = rx!(r"^i(\d+) (.*?)(%[-\w.$]+)$");
+    let ranged = rx!(r"(?:^| )range\(i\d+ (-?\d+), (-?\d+)\) ");
+    for parameter in split_arguments(&head[start..end]) {
+        let Some(c) = integer.captures(parameter) else {
+            continue;
+        };
+        let (_, [bits, attributes, register]) = c.extract();
+        let Some(bits) = bits.parse::<u32>().ok().filter(|b| *b <= 64) else {
+            continue;
+        };
+        let mut range = (0, 1 << bits);
+        if let Some(c) = ranged.captures(attributes) {
+            if let (Ok(l), Ok(h)) = (c[1].parse(), c[2].parse()) {
+                if 0 <= l && l < h && attributes.split(' ').any(|word| word == "noundef") {
+                    range = (l, h);
+                }
+            }
+        }
+        found.insert(register, range);
+    }
+    found
+}
+
 // The most fields that the bits of one register are cut into.
 const FIELDS: usize = 8;
 
@@ -279,6 +317,7 @@ pub struct Code<'a> {
     pub above: Map<&'a str, &'a str>,
     pub loops: Map<&'a str, Loop<'a>>,
     // Where the bits of a register are cut into fields, and how wide it is.
+    pub ranges: Map<&'a str, (i128, i128)>,
     pub fields: Map<&'a str, Vec<u32>>,
     pub wide: Map<&'a str, u32>,
     symbols: Map<String, Atom>,
@@ -299,6 +338,7 @@ impl<'a> Code<'a> {
         let mut ended = true;
         let mut waiting = false;
         let mut names = BTreeSet::new();
+        code.ranges = ranges(text.lines().next().unwrap_or_default());
         for raw in text.lines().skip(1) {
             let line = raw.split(" ; preds").next().unwrap().trim();
             if line.is_empty() || line == "}" {

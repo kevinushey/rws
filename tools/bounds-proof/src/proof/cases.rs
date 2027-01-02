@@ -63,12 +63,23 @@ impl<'a> Proof<'a> {
                     (p[1], self.condition(p[0], true, depth)),
                     (p[2], self.condition(p[0], false, depth)),
                 ],
-                "umin" | "umax" => {
+                "umin" | "umax" | "smin" | "smax" => {
                     let (x, y) = (
                         self.value(p[0], ins.bits, depth),
                         self.value(p[1], ins.bits, depth),
                     );
-                    let less = if ins.op == "umin" {
+                    // The signed ones are the unsigned ones of numbers
+                    // that are not negative as signed.
+                    if ins.op.starts_with('s') {
+                        let half = Poly::constant(Int::pow2(ins.bits - 1)).offset(-1);
+                        let home = c.home[r];
+                        if !(self.bounded(&half.minus(&x), home)
+                            && self.bounded(&half.minus(&y), home))
+                        {
+                            continue;
+                        }
+                    }
+                    let less = if ins.op.ends_with("min") {
                         y.minus(&x)
                     } else {
                         x.minus(&y)

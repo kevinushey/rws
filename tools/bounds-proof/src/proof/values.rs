@@ -270,7 +270,7 @@ impl<'a> Proof<'a> {
 
     // Whether a bound of a register holds where it is set, with a
     // little work of its own: the proof that asked keeps what it has.
-    fn bounded(&mut self, goal: &Poly, home: &'a str) -> bool {
+    pub(super) fn bounded(&mut self, goal: &Poly, home: &'a str) -> bool {
         let work = std::mem::replace(&mut self.work, 32);
         let answer = self.holds(goal, home, 1);
         self.work = work;
@@ -299,7 +299,16 @@ impl<'a> Proof<'a> {
                     ];
                 }
             }
-            return vec![maximum(64).minus(&itself)];
+            // A row that says no more than that a register is not
+            // negative only takes the place of others.
+            let Some(&(l, h)) = c.ranges.get(r) else {
+                return vec![maximum(64).minus(&itself)];
+            };
+            let mut out = vec![num(h - 1).minus(&itself)];
+            if l > 0 {
+                out.push(itself.offset(-l));
+            }
+            return out;
         };
         let (op, p) = (ins.op, &ins.args);
         let bits = match op {
@@ -426,6 +435,32 @@ impl<'a> Proof<'a> {
                 }
             }
             "umax" => out.extend([itself.minus(&of(0)), itself.minus(&of(1))]),
+            // As signed, a number below half the modulus is itself and
+            // one from there on is negative. So of two numbers below
+            // the half, the signed minimum and maximum are the unsigned
+            // ones. With a constant c below the half: the minimum is
+            // the other number unless that is between c and the half,
+            // and is c then, so it is never more than the other
+            // number; the maximum is c for a negative number and for
+            // one below c, and the number otherwise, so it is c at
+            // least and below the half.
+            "smin" | "smax" => {
+                let (x, y) = (of(0), of(1));
+                let half = maximum(bits - 1);
+                let home = c.home[r];
+                let small = |p: &Poly| p.value().is_some_and(|n| *n <= half.at);
+                let both = [&x, &y]
+                    .into_iter()
+                    .all(|p| small(p) || self.bounded(&half.minus(p), home));
+                for (p, q) in [(&x, &y), (&y, &x)] {
+                    if op == "smin" && (both || small(q)) {
+                        out.push(p.minus(&itself));
+                    }
+                    if op == "smax" && (both || small(p)) {
+                        out.extend([itself.minus(p), half.minus(&itself)]);
+                    }
+                }
+            }
             // max(a - b, 0) is between a - b and a. Saturating
             // addition, like bitwise OR, is between max(a,b) and a+b.
             "usub.sat" => {

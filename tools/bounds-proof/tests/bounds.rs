@@ -416,3 +416,15 @@ fn single_bits() {
     let left = left_in(include_str!("fixtures/single-bit.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 3, 5]));
 }
+
+// Signed minimums and maximums are the unsigned ones of numbers that
+// are not negative, and a parameter is within its type and the range
+// that it must be in. The near misses have a range that poison may be
+// outside of, a range that wraps, a minimum and a maximum of what may
+// be negative, two numbers of 64 bits, and a count of 64 bits.
+#[test]
+fn signed_least() {
+    let asked = FxHashSet::from_iter(1..=11);
+    let left = left_in(include_str!("fixtures/signed-least.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 3, 4, 7, 9, 11]));
+}
