@@ -37,6 +37,9 @@ pub(crate) struct Library {
     functions: Map<String, Notes>,
     fields: Map<String, Notes>,
     signatures: Map<String, Signature>,
+    // The functions that something takes the address of, by their type:
+    // what a call through a pointer of that type may be to.
+    pointed: Map<String, BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -86,6 +89,28 @@ fn first_type(text: &str) -> &str {
         }
     }
     text
+}
+
+// The type of a function as LLVM has it, from what comes before its name
+// and from its parameters or arguments. Pointers all have one type, so
+// this tells fewer functions apart than their C types do.
+fn shape<'a>(before: &str, params: impl Iterator<Item = &'a str>) -> String {
+    let before = before.trim_end();
+    let mut depth = 0;
+    let mut start = 0;
+    for (i, c) in before.char_indices().rev() {
+        match c {
+            ')' | ']' | '}' | '>' => depth += 1,
+            '(' | '[' | '{' | '<' => depth -= 1,
+            ' ' if depth == 0 => {
+                start = i + 1;
+                break;
+            }
+            _ => (),
+        }
+    }
+    let params: Vec<_> = params.map(first_type).collect();
+    format!("{}({})", &before[start..], params.join(","))
 }
 
 fn members(body: &str) -> Result<Vec<&str>> {
@@ -166,6 +191,36 @@ impl<'a> Module<'a> {
     pub fn collect(&self, lib: &mut Library) {
         for (name, sig) in self.info.signatures() {
             lib.signatures.insert(self.key(name), sig);
+        }
+        let mut shapes = Map::default();
+        for &line in &self.lines {
+            if line.starts_with("define ") || line.starts_with("declare ") {
+                if let Ok((name, begin, end)) = function(line) {
+                    let before = &line[..line[..begin].rfind('@').unwrap_or(0)];
+                    let params = crate::ir::split_arguments(&line[begin..end]);
+                    shapes.insert(name, shape(before, params));
+                }
+            }
+        }
+        for &line in &self.lines {
+            if ["define ", "declare ", "!", "@llvm."]
+                .iter()
+                .any(|s| line.starts_with(s))
+            {
+                continue;
+            }
+            for found in rx!(r#"@(?:"[^"]*"|[-\w.$?]+)"#).find_iter(line) {
+                let name = bare(found.as_str());
+                if line[found.end()..].starts_with('(') {
+                    continue;
+                }
+                if let Some(shape) = shapes.get(name) {
+                    lib.pointed
+                        .entry(shape.clone())
+                        .or_default()
+                        .insert(self.key(name));
+                }
+            }
         }
         let mut strings = Map::default();
         for &line in &self.lines {

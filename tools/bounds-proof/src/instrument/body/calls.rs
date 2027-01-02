@@ -157,6 +157,93 @@ impl Body<'_> {
         Ok(())
     }
 
+    // A call through a pointer may be to any function of that type that
+    // something takes the address of. It has to give each what that takes
+    // and requires. Nothing that they ensure is relied on.
+    fn through(&mut self, prefix: &str, args: &[&str]) -> Result<()> {
+        if prefix.trim_end().ends_with(')') {
+            return Ok(());
+        }
+        let shape = shape(prefix, args.iter().copied());
+        let Some(keys) = self.lib.pointed.get(&shape) else {
+            return Ok(());
+        };
+        let mut seen = Set::default();
+        for key in keys {
+            let Some(notes) = self.lib.functions.get(key) else {
+                continue;
+            };
+            let name = key.rsplit(':').next().unwrap();
+            let sig = self.lib.signatures.get(key);
+            for note in notes {
+                let Some((kind, text)) = note.split_once(':') else {
+                    continue;
+                };
+                if !matches!(kind, "requires" | "takes" | "below") {
+                    continue;
+                }
+                // Several functions of one type mostly take the same.
+                let names: Vec<_> = sig.map_or(vec![], |s| s.params.iter().map(|p| &p.0).collect());
+                let same =
+                    rx!(r"[A-Za-z_]\w*").replace_all(note, |c: &regex::Captures| {
+                        match names.iter().position(|n| *n == &c[0]) {
+                            Some(i) => format!("${i}"),
+                            None => c[0].to_owned(),
+                        }
+                    });
+                if !seen.insert(same.into_owned()) {
+                    continue;
+                }
+                let checked = match (sig, kind) {
+                    (Some(sig), "requires") => self
+                        .condition(text, Lookup::Call(sig, args), false)
+                        .map(|ok| {
+                            self.claim(
+                                &ok,
+                                &format!("calls what may be {name}(), through a pointer, where what it requires is not so, and so reaches"),
+                            );
+                        }),
+                    (Some(sig), "takes") => self.given_enough(name, sig, args, text),
+                    _ => Err(anyhow::anyhow!("a bound on each element")),
+                };
+                if checked.is_err() {
+                    self.claim(
+                        "false",
+                        &format!("calls what may be {name}(), through a pointer, where its note '{note}' cannot be read, and so reaches"),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn given_enough(
+        &mut self,
+        name: &str,
+        sig: &Signature,
+        args: &[&str],
+        note: &str,
+    ) -> Result<()> {
+        let (param, text) = note.split_once('=').context("missing size")?;
+        let (pos, i) = position(sig, param.trim(), args.len())?;
+        let n = self.expression(text, Lookup::Call(sig, args), false)?;
+        let width = sig.params[pos].1.bytes.unwrap_or(1);
+        let ptr = argument_value(args[i]);
+        if n != "0" && ptr != "null" && !(n == "1" && self.one(ptr, &width.to_string())) {
+            let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+            self.trace_pointer(ptr);
+            let at = self.bounds(ptr);
+            self.test_elements(
+                at,
+                &n,
+                width,
+                &format!("gives what may be {name}(), through a pointer, less than it takes of '{param}', or"),
+                Some(&null),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn call(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
         let Some(found) = rx!(r#"(@(?:"[^"]*"|[-\w.$?]+)|%[-\w.]+)\("#).captures(rest) else {
             self.out.push(line.into());
@@ -181,6 +268,9 @@ impl Body<'_> {
                 .unwrap_or_default()
         };
         let name = name.as_str();
+        if name.is_empty() {
+            self.through(prefix, named)?;
+        }
         let pointers: Vec<_> = args
             .iter()
             .enumerate()

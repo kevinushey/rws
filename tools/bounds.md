@@ -419,6 +419,12 @@ this build, and what comes after a line that is reported.
 - `malloc()`, `calloc()` and `realloc()` return what was asked for or `NULL`,
   and `NULL` for more than an object can have. `calloc()` returns `NULL`
   where the product of what it is given does not fit.
+- A call through a pointer is to a function that some source takes the
+  address of, and that has the type of the call as LLVM has it, in which
+  pointers are all alike. The call has to give each such function what it
+  takes and requires, and nothing that one of them ensures is relied on.
+  A function that R calls through a pointer, such as one that reads or
+  writes for R's serializer, is given what its notes say.
 - The runtime table `rws_r` is filled by offset, where no store names a
   field. What a note says of one of its pointers is taken as given.
 - Each element with a bound is set before it is read. Writes go through
