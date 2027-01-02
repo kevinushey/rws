@@ -1210,15 +1210,11 @@ static void read_doubles(rws_reader* r, double* out, size_t n)
 {
   uint64_t length = rws_get_varint(r);
   if (length == RWS_MATRIX_MARKER) {
-    size_t rows, distinct;
+    rws_matrix_dimensions shape;
     if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) ||
-        rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
+        rws_matrix_shape(r, &shape, 8) != n || shape.rows != n)
       rws_corrupt("invalid QR matrix scales");
-    RWS_TRUSTED_BOUND(
-      distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS,
-      "rws_matrix_shape() checked both row counts of the single column"
-    );
-    rws_read_matrix(r, (uint8_t*) out, n, 8, rows, distinct);
+    rws_read_matrix(r, (uint8_t*) out, n, 8, shape.rows, shape.distinct);
     return;
   }
 
@@ -1314,13 +1310,11 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   double* product = NULL;
   if (flags & (RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES)) {
     rws_keep_qr(&r->kept_qr, rows, p, flags & RWS_QR_PRODUCT, flags & RWS_QR_KEEPS_SCALES);
+    product = r->kept_qr.product;
     if (flags & RWS_QR_KEEPS_SCALES)
       memcpy(r->kept_qr.scales, scale, below * 8);
-    if (flags & RWS_QR_PRODUCT) {
+    if (product != NULL)
       rws_get_bytes(r, multipliers, p * 8);
-      RWS_TRUSTED_BOUND(r->kept_qr.rows == rows, "rws_keep_qr() set the rows and rws_get_bytes() leaves them alone");
-      product = r->kept_qr.product;
-    }
   }
 
   const double* values = REAL(values_);

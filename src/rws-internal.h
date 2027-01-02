@@ -2565,7 +2565,13 @@ size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
 RWS_REQUIRES(rows > 0 && rows <= RWS_WIDE_MAX_ROWS && n <= R_XLEN_T_MAX)
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
-size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
+typedef struct rws_matrix_dimensions {
+  size_t rows;
+  size_t distinct;
+} rws_matrix_dimensions;
+
+RWS_ENSURES(shape->rows >= RWS_MATRIX_MIN_ROWS && shape->rows <= RWS_MATRIX_MAX_ROWS && shape->distinct <= shape->rows)
+size_t rws_matrix_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
 RWS_REQUIRES(n == rows * (n / rows) && distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
 RWS_REQUIRES(n <= RWS_MATRIX_MAX_BYTES)

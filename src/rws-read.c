@@ -882,9 +882,9 @@ static void finish_strings(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 
 typedef struct atomic_shape {
   rws_layout layout;
-  size_t rows; /* matrices, QR replays and transposes */
-  size_t distinct;
+  size_t rows; /* wide matrices, QR replays and transposes */
   union {
+    rws_matrix_dimensions matrix;
     const rws_payload* source;
     const uint8_t* mapped;
     const rws_mask* mask;
@@ -937,7 +937,7 @@ static uint64_t read_atomic_shape(
     if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) || !numeric)
       rws_corrupt("invalid matrix row dictionary");
     shape->layout = RWS_LAYOUT_MATRIX;
-    return rws_matrix_shape(r, &shape->rows, &shape->distinct, width);
+    return rws_matrix_shape(r, &shape->as.matrix, width);
   case RWS_QR_MARKER:
     if (!rws_has_feature(r->block_versions, RWS_VERSION_QR) || kind != RWS_REAL)
       rws_corrupt("invalid QR matrix");
@@ -1082,14 +1082,16 @@ static void read_atomic_data(
     );
     rws_read_wide(r, data, n, width, shape->rows);
     break;
-  case RWS_LAYOUT_MATRIX:
+  case RWS_LAYOUT_MATRIX: {
+    const rws_matrix_dimensions* m = &shape->as.matrix;
     RWS_TRUSTED_BOUND(
-      shape->rows >= RWS_MATRIX_MIN_ROWS && shape->rows <= RWS_MATRIX_MAX_ROWS &&
-        shape->distinct <= shape->rows && n <= RWS_MATRIX_MAX_BYTES && n % shape->rows == 0,
+      m->rows >= RWS_MATRIX_MIN_ROWS && m->rows <= RWS_MATRIX_MAX_ROWS &&
+        m->distinct <= m->rows && n <= RWS_MATRIX_MAX_BYTES && n % m->rows == 0,
       "rws_matrix_shape() checked the rows and distinct count and returned the product of the dimensions"
     );
-    rws_read_matrix(r, data, n, width, shape->rows, shape->distinct);
+    rws_read_matrix(r, data, n, width, m->rows, m->distinct);
     break;
+  }
   case RWS_LAYOUT_CONTEXT:
   case RWS_LAYOUT_LITERAL:
     RWS_TRUSTED_BOUND(
@@ -1935,6 +1937,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 }
 
 /* The positions of the elements of a list, after RWS_LIST_ORDER_MARKER. */
+RWS_ENSURES(XLENGTH(result) == length)
 static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
 {
   if (length == 0 || length > 256)
@@ -2134,7 +2137,6 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
       rws_corrupt("unexpected list order");
     length = rws_get_varint(r);
     places = read_list_order(r, length);
-    RWS_TRUSTED_BOUND(XLENGTH(places) == length, "read_list_order() allocated one byte per element");
     RWS_GHOST(order.length = length;)
     order.places = RAW(places);
     keep(r, places);

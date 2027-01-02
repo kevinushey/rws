@@ -1161,7 +1161,7 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   w->prediction = saved;
 }
 
-size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width)
+size_t rws_matrix_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
@@ -1170,8 +1170,8 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
       (count == 0 && (nc != 1 || !rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))) ||
       (nc == 1 && !rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_COLUMN)))
     rws_corrupt("invalid matrix row counts");
-  *rows = (size_t) nr;
-  *distinct = (size_t) count;
+  shape->rows = (size_t) nr;
+  shape->distinct = (size_t) count;
   return (size_t) (nr * nc);
 }
 
