@@ -82,6 +82,14 @@ impl<'a> Body<'a> {
         self.read_member(base, structure, name, false)
     }
 
+    // A field that a note of a function reads.
+    fn read_limited(&mut self, base: &str, structure: &str, name: &str) -> Result<String> {
+        let before = std::mem::replace(&mut self.limiting, true);
+        let value = self.read_member(base, structure, name, false);
+        self.limiting = before;
+        value
+    }
+
     // With 'optional', a field of what may be a null pointer: what is
     // read then is of no use, and whoever reads it leaves it unused.
     fn read_member(
@@ -121,6 +129,25 @@ impl<'a> Body<'a> {
         let value = self.emit(format!("load {kind}, ptr {address}"));
         if !optional {
             self.noted(base, structure, i, &address);
+            // What the field's own notes say holds of what a function's
+            // note reads, as of what the code reads (load() in fields.rs).
+            // Not of what a field's note reads: that is looked at while a
+            // struct is being filled, when what the other fields are to
+            // hold has yet to be set.
+            let limited = self.limiting
+                && self.local(base).is_none()
+                && rx!(r"^i\d+$").is_match(kind)
+                && self
+                    .field_notes(structure, name)
+                    .iter()
+                    .any(|s| s.starts_with("most:") || s.starts_with("where:"));
+            if limited {
+                self.limiting = false;
+                let wide = self.wide(kind, &value, false);
+                let done = self.limits(base, structure, name, wide);
+                self.limiting = true;
+                done?;
+            }
         }
         Ok(if kind == "ptr" {
             self.emit(format!("ptrtoint ptr {value} to i64"))
@@ -189,7 +216,13 @@ impl<'a> Body<'a> {
                     );
                     Ok(self.wide(kind, r, ty.signed))
                 } else {
-                    self.read_field(r, &ty.structure, &path[1])
+                    // What a note reads in the first block is read on every
+                    // way to a call after it, as what the code reads there
+                    // is (access() in pointers.rs).
+                    if self.block.is_empty() {
+                        self.accessed.insert(self.same(r));
+                    }
+                    self.read_limited(r, &ty.structure, &path[1])
                 }
             }
             Lookup::Call(sig, args) => {
@@ -214,7 +247,7 @@ impl<'a> Body<'a> {
                     );
                     Ok(self.wide(first_type(arg), value, ty.signed))
                 } else {
-                    self.read_field(value, &ty.structure, path.last().unwrap())
+                    self.read_limited(value, &ty.structure, path.last().unwrap())
                 }
             }
             Lookup::Field {

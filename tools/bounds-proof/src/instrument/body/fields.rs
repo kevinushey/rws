@@ -32,7 +32,13 @@ impl Body<'_> {
     // A count can be bounded by another count, itself bounded by the
     // capacity. Follow those fields on a load, never while checking a
     // proposed assignment. A cycle adds no further facts.
-    fn limits(&mut self, base: &str, structure: &str, field: &str, value: String) -> Result<()> {
+    pub(super) fn limits(
+        &mut self,
+        base: &str,
+        structure: &str,
+        field: &str,
+        value: String,
+    ) -> Result<()> {
         let mut todo = vec![(field, value)];
         let mut seen = Set::default();
         let local = self.local(base);
