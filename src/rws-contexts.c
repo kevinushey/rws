@@ -279,7 +279,6 @@ static size_t work_bytes(const rws_contexts* h)
           h->after_room + h->sample.room + h->screen.room) * sizeof(uint32_t);
 }
 
-RWS_TAKES(held, 1) RWS_TAKES(released, 1) RWS_TAKES(counts, 1)
 void rws_context_space(const rws_contexts* h, size_t* released, size_t* held, bool* counts)
 {
   *released = h != NULL ? h->released : 0;
@@ -3505,8 +3504,6 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
    or the row before where that is NULL. The numbers are below 'distinct',
    in order of first use. Returns the bytes in a buffer for the caller to
    free, and their size in '*size'. */
-RWS_TAKES(symbols, n) RWS_TAKES(ids, levels) RWS_TAKES(size, 1)
-RWS_REQUIRES(levels <= RWS_CONTEXT_LEVELS)
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size)
 {
@@ -3529,8 +3526,6 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
 /* For tests: the bits of the same numbers, at most SAMPLE_ROWS of them, or
    INFINITY past 'limit': as run() counts them, as a sample's with the last
    level on trial, and as a sample's with every level chosen. */
-RWS_TAKES(symbols, n) RWS_TAKES(ids, levels) RWS_TAKES(bits, 3)
-RWS_REQUIRES(levels <= RWS_CONTEXT_LEVELS)
 void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                       const uint32_t* const* ids, double limit, double bits[3])
 {
@@ -3577,7 +3572,6 @@ void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsign
 
 /* For tests: the first 'count' ids whose contexts, as those of a key at
    the first level, start in the first 1/256 of a table of any size. */
-RWS_TAKES(ids, count)
 void rws_context_clustered_ids(uint32_t* ids, size_t count)
 {
   size_t found = 0;

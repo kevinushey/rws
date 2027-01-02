@@ -624,6 +624,7 @@ void rws_trim_contexts(rws_contexts* contexts);
 /* For tests: the bytes that rws_trim_contexts() and the trials themselves
    gave back of those arrays, what is still held of them, by a reader too,
    and whether the trials still have the counts of a sample. */
+RWS_TAKES(held, 1) RWS_TAKES(released, 1) RWS_TAKES(counts, 1)
 void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held, bool* counts);
 
 typedef struct rws_column_dictionary {
@@ -2730,10 +2731,15 @@ typedef struct rws_context_plan {
 size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 RWS_RETURNS(shape->rows)
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
+RWS_TAKES(symbols, n) RWS_TAKES(ids, levels) RWS_TAKES(size, 1)
+RWS_REQUIRES(levels <= RWS_CONTEXT_LEVELS)
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);
+RWS_TAKES(symbols, n) RWS_TAKES(ids, levels) RWS_TAKES(bits, 3)
+RWS_REQUIRES(levels <= RWS_CONTEXT_LEVELS)
 void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                       const uint32_t* const* ids, double limit, double bits[3]);
+RWS_TAKES(ids, count)
 void rws_context_clustered_ids(uint32_t* ids, size_t count);
 RWS_TAKES(data, shape->rows * width) RWS_REQUIRES(width == 4 || width == 8)
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
