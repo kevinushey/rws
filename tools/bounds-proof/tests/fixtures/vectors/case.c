@@ -27,6 +27,10 @@ RWS_TAKES(p, TYPEOF(x)) int x16(SEXP x, const int* p) { return p[0]; } //!
 RWS_ENSURES(result == XLENGTH(x)) long x17(SEXP x) { return XLENGTH(x); }
 RWS_ENSURES(result == XLENGTH(x)) long x18(SEXP x) { return XLENGTH(x) + 1; } //!
 int x19(SEXP x) { long n = x17(x); return n ? INTEGER(x)[n - 1] : 0; }
+RWS_ENSURES(XLENGTH(result) == XLENGTH(x)) SEXP x20(SEXP x) { return x; }
+RWS_ENSURES(XLENGTH(result) == XLENGTH(x)) SEXP x21(SEXP x, SEXP y) { return y; } //!
+int x22(SEXP x) { return last(x, INTEGER(x20(x))); }
+int x23(SEXP x, SEXP y) { return last(x, INTEGER(x20(y))); } //!
 extern int TYPEOF(SEXP x);
 extern const void* DATAPTR_RO(SEXP x);
 double t1(SEXP x) { if (TYPEOF(x) != 14 || XLENGTH(x) < 3) return 0; const double* p = DATAPTR_RO(x); return p[2]; }

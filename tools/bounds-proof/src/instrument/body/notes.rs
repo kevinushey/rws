@@ -201,6 +201,15 @@ impl<'a> Body<'a> {
         })
     }
 
+    fn names_result(&self, scope: Lookup, name: &str) -> bool {
+        name == "result"
+            && match scope {
+                Lookup::Parameters => !self.names.values().any(|p| p.0 == name),
+                Lookup::Call(sig, _) => !sig.params.iter().any(|p| p.0 == name),
+                _ => false,
+            }
+    }
+
     fn lookup(&mut self, scope: Lookup, path: &[String]) -> Result<String> {
         let name = path[0].as_str();
         if path.len() == 1 && name.starts_with("rws_constant_") {
@@ -210,12 +219,7 @@ impl<'a> Body<'a> {
             );
             return Ok(self.emit(format!("load i64, ptr @{name}")));
         }
-        let named = match scope {
-            Lookup::Parameters => self.names.values().any(|p| p.0 == name),
-            Lookup::Call(sig, _) => sig.params.iter().any(|p| p.0 == name),
-            _ => true,
-        };
-        if !named && name == "result" {
+        if self.names_result(scope, name) {
             ensure!(path.len() <= 2, "a note goes through more than one struct");
             if path.len() == 1 {
                 let (kind, value, signed) = self
@@ -626,6 +630,14 @@ impl<'a> Body<'a> {
             bail!("{name}() of what is not a name");
         };
         let ptr = match scope {
+            _ if path.len() == 1 && self.names_result(scope, &path[0]) => {
+                let (kind, value, _) = self
+                    .returned
+                    .as_ref()
+                    .context("a note names result where nothing is returned")?;
+                ensure!(kind == "ptr", "{name}() of what is not a vector");
+                value.clone()
+            }
             Lookup::Parameters if path.len() == 1 => {
                 let (&r, _) = self
                     .names

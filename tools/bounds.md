@@ -281,8 +281,10 @@ requirement that keeps `n * bits + 7` within 64 bits, `RWS_ENSURES(result >= n)`
 returned zero.
 
 `XLENGTH(x)` or `LENGTH(x)` in a note is the number of elements of the R
-vector `x`, a parameter or a field: `RWS_TAKES(p, XLENGTH(x))` says that
-`p` has one element for each of `x`, as `INTEGER(x)` does. `TYPEOF(x)` is
+vector `x`, a parameter, field or return value. `RWS_TAKES(p, XLENGTH(x))`
+says that `p` has one element for each of `x`, as `INTEGER(x)` does.
+`RWS_ENSURES(XLENGTH(result) == length)` checks that a function returns
+a vector of the length that its caller asked for. `TYPEOF(x)` is
 its type, so that a function can require one: what `DATAPTR_RO(x)` returns
 has elements of the size that the type of `x` gives them, and only a byte
 for each where nothing says which type that is. A test of one type settles
