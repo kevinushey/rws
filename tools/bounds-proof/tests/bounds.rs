@@ -212,7 +212,10 @@ fn claim_of_one_thing_or_another() {
     // The last entry can go with nothing to push.
     let stays = "br i1 %last, label %done, label %latch";
     for body in [head, latch] {
-        assert_eq!(unproved(&body.replace(stays, "br label %latch")), BTreeSet::from([1]));
+        assert_eq!(
+            unproved(&body.replace(stays, "br label %latch")),
+            BTreeSet::from([1])
+        );
     }
     // Nothing to push at first.
     let start = head.replace("  call void @llvm.assume(i1 %some)\n", "");
@@ -221,8 +224,16 @@ fn claim_of_one_thing_or_another() {
     assert_eq!(unproved(&start), BTreeSet::from([2]));
     // Without the claim, nothing says to look for it.
     for (body, claim, to) in [
-        (head, "br i1 %neither, label %bad1, label %claimed", "br label %claimed"),
-        (latch, "br i1 %neither, label %bad1, label %head", "br label %head"),
+        (
+            head,
+            "br i1 %neither, label %bad1, label %claimed",
+            "br label %claimed",
+        ),
+        (
+            latch,
+            "br i1 %neither, label %bad1, label %head",
+            "br label %head",
+        ),
     ] {
         assert_eq!(unproved(&body.replace(claim, to)), BTreeSet::from([2]));
     }
