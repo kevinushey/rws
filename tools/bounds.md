@@ -300,6 +300,9 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n`; each element set in the array that a pointer field holds is less than `n`, a constant or made of other fields of the struct |
 | `RWS_IDS_BELOW(base, n)` | each ID in an inline array of `uint32_t` is below `base + n`, with a positive constant span |
 | `RWS_TAKES_BELOW(p, n)` | each element the helper reads or writes through `p` is less than `n` |
+| `RWS_CHECKS_RANGE(p, base, n)` | the function checks a read-only integer array, starting with element zero |
+| `RWS_CHECKED_AT(p, i, valid)` | the next element checked is `p[i]`. If `valid` is true, all elements through `i` are in `[base, base + n)` |
+| `RWS_TAKES_RANGE(p, base, n)` | the caller has checked that range for the prefix given by `RWS_TAKES(p, length)` |
 | `RWS_GHOST(...)` | code that only the checker has |
 | `RWS_BOUND(claim)` | this is so; in a loop, each time that the code comes here |
 | `RWS_ROOM(p)` | within one of these claims: the bytes that there are at `p` |
@@ -407,6 +410,32 @@ it is at the call, and the bound has to be the same when it returns.
 source whose bound is no more, and a count of whole elements. Copying
 out of such an array needs nothing.
 
+An array read from a file may hold any values until the reader has
+validated them. Use `RWS_CHECKS_RANGE` with `RWS_TAKES` on a read-only
+integer parameter. The checker interprets the elements as unsigned.
+The base is zero or one and the count is a constant or a parameter.
+For instance, `partition()` checks one-based group numbers. It keeps
+a running flag so that it can reject a whole batch at once.
+
+```c
+valid &= (uint32_t) group[i] - 1 < n;
+RWS_CHECKED_AT(group, i, valid);
+```
+
+The checker tracks the length of the prefix and the previous flag.
+It verifies that `i` is the next index and is within the array. A
+true flag requires both a true previous flag and an element in range.
+An invalid batch must therefore leave before the next batch resets
+the flag. Neither the marker nor the tracking code runs in the package.
+
+Both `count_rows()` and `place_rows()` take `RWS_TAKES(group, end)`
+and `RWS_TAKES_RANGE(group, 1, n)`. At each call the checker requires
+the original pointer, a successful check through at least `end`
+elements, and a range no wider than the callee accepts. It reports
+stores through the pointer and uses that could let the array change.
+The [aliasing assumptions](#what-it-takes-for-granted) for arrays
+with element bounds apply here too.
+
 A Boolean or a pointer can select when a requirement applies. For
 example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
 only a full block can have a trial. A caller passing `NULL` can supply
@@ -467,6 +496,13 @@ is, so a call that inserts into one table loses what was known of another.
 After a call, the fields that it cannot have changed are stored back. What
 the call set through a field that it was lent, as `grow(h->out,
 &h->out_room, n)` sets `out_room`, is the same after those stores.
+
+Clang can leave two reads of a field after a call, one through the
+original pointer and one through a reloaded pointer. Where the IR
+establishes that the pointers are equal, the prover can reuse the
+first ordinary integer load for a second of the same width in the
+same basic block. An intervening store or a call other than
+`llvm.assume` discards the first load.
 
 The checker follows the same uses to find which buffer dimensions
 stay fixed during a call. For example, a helper can update
@@ -548,8 +584,9 @@ memory than the ordinary audit.
   has at least a byte for each element. `LENGTH()`
   returns only for one with no more elements than an `int` holds. A string
   from `CHAR()` has its `LENGTH()` bytes and a zero byte. For ordinary
-  vector types `Rf_allocVector()` returns the requested length. This includes
-  a choice between two ordinary types, such as integers and doubles.
+  vector types `Rf_allocVector()` returns the requested length. The
+  condition on the type stays in the IR so a function such as
+  `read_atomic()` can establish it for a type passed by its caller.
   `PROTECT()` returns the same object. The checker recognizes R API calls
   through the runtime table by member index or by the byte offsets in
   clang's debug information.
