@@ -156,6 +156,11 @@ typedef struct loose_trials {
 
 #define LOOSE_LENGTHS 4
 
+typedef struct tree_space {
+  uint32_t* data RWS_OWNED RWS_HAS(room);
+  size_t room;
+} tree_space;
+
 struct rws_contexts {
   context_key keys[RWS_CONTEXT_KEYS]; /* newest first */
   unsigned kept RWS_AT_MOST(RWS_CONTEXT_KEYS);
@@ -171,13 +176,11 @@ struct rws_contexts {
   entry* entries RWS_OWNED RWS_HAS(entries_room);
   size_t n_entries;
   size_t entries_room;
-  uint32_t* trees RWS_OWNED RWS_HAS(trees_room);
-  size_t n_trees;
-  size_t trees_room;
+  tree_space trees;
+  size_t n_trees RWS_AT_MOST(SIZE_MAX / sizeof(uint32_t));
   uint32_t* plain RWS_OWNED RWS_HAS(plain_room); /* counts with no context, for each number */
   size_t plain_room;
-  uint32_t* plain_tree RWS_OWNED RWS_HAS(plain_tree_room);
-  size_t plain_tree_room;
+  tree_space plain_tree;
   uint32_t* after RWS_OWNED RWS_HAS(after_room); /* one more than the first level's context after each number, or zero for none yet */
   size_t after_room;
 
@@ -255,9 +258,9 @@ void rws_free_contexts(rws_contexts* h)
   free_table(&h->lookup);
   free_table(&h->members);
   free(h->entries);
-  free(h->trees);
+  free(h->trees.data);
   free(h->plain);
-  free(h->plain_tree);
+  free(h->plain_tree.data);
   free(h->after);
   free(h->out);
   free(h->symbols);
@@ -276,7 +279,7 @@ void rws_free_contexts(rws_contexts* h)
 static size_t work_bytes(const rws_contexts* h)
 {
   return h->out_room + h->transformed_room + h->kept_out_room +
-         (h->symbols_room + h->firsts_room + h->kept_firsts_room + h->plain_room + h->plain_tree_room +
+         (h->symbols_room + h->firsts_room + h->kept_firsts_room + h->plain_room + h->plain_tree.room +
           h->after_room + h->sample.room + h->screen.room) * sizeof(uint32_t);
 }
 
@@ -330,7 +333,7 @@ void rws_trim_contexts(rws_contexts* h)
   h->symbols = kept_array(h->symbols, &h->symbols_room, sizeof(uint32_t), &h->released);
   h->firsts = kept_array(h->firsts, &h->firsts_room, sizeof(uint32_t), &h->released);
   h->plain = kept_array(h->plain, &h->plain_room, sizeof(uint32_t), &h->released);
-  h->plain_tree = kept_array(h->plain_tree, &h->plain_tree_room, sizeof(uint32_t), &h->released);
+  h->plain_tree.data = kept_array(h->plain_tree.data, &h->plain_tree.room, sizeof(uint32_t), &h->released);
   h->after = kept_array(h->after, &h->after_room, sizeof(uint32_t), &h->released);
   h->sample.data = kept_array(h->sample.data, &h->sample.room, sizeof(uint32_t), &h->released);
   h->screen.data = kept_array(h->screen.data, &h->screen.room, sizeof(uint32_t), &h->released);
@@ -630,14 +633,6 @@ static ALWAYS_INLINE size_t level_size(uint32_t room, unsigned shift)
   return ((size_t) ((room - 1) >> shift >> NODE_SHIFT) + 1) * NODE;
 }
 
-static size_t tree_size(uint32_t room)
-{
-  size_t size = level_size(room, 0);
-  for (unsigned shift = top_shift(room); shift > 0; shift -= NODE_SHIFT)
-    size += level_size(room, shift);
-  return size;
-}
-
 /* Count 'index' once more before each later entry of its node. */
 RWS_TAKES(tree, nodes * NODE) RWS_REQUIRES(index / NODE < nodes)
 static ALWAYS_INLINE void node_add(uint32_t* tree, uint32_t index RWS_GHOST(, size_t nodes))
@@ -691,11 +686,10 @@ static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 #endif
 }
 
-/* tree_size() sums the rounded lengths of exactly the levels each
-   traversal walks, and grow() reserves that sum before start_tree(). */
+/* Each traversal visits exactly the levels that start_tree() reserves. */
 #define TREE_LEVEL() \
   RWS_TRUSTED_BOUND(RWS_ROOM(tree) / sizeof(*tree) >= level_size(room, shift), \
-                    "each preceding level advanced by its own term of tree_size()")
+                    "each preceding level advanced by its own term of start_tree()")
 
 /* Each number counted once. The sums are added up because MSVC 19.51 and
    19.52 get 'j << shift' and 'j * step' wrong in the last entry of a node,
@@ -710,19 +704,6 @@ static ALWAYS_INLINE void start_level(uint32_t* tree, size_t size, uint32_t step
       tree[i + j] = sum;
       sum += step;
     }
-  }
-}
-
-static void start_tree(uint32_t* tree, uint32_t room)
-{
-  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    TREE_LEVEL();
-    size_t size = level_size(room, shift);
-    uint32_t step = UINT32_C(1) << shift;
-    start_level(tree, size, step);
-    if (shift == 0)
-      return;
-    tree += size;
   }
 }
 
@@ -748,18 +729,35 @@ static ALWAYS_INLINE void node_add_many(uint32_t* tree, uint32_t index, uint32_t
     node[j] += n;
 }
 
-/* 'n' more of 'at'. */
-static void tree_add_many(uint32_t* tree, uint32_t room, uint32_t at, uint32_t n)
-{
-  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    uint32_t index = at >> shift;
-    RWS_BOUND(at < room);
-    TREE_LEVEL();
-    node_add_many(tree, index, n RWS_GHOST(, level_size(room, shift) / NODE));
-    if (shift == 0)
-      return;
-    tree += level_size(room, shift);
-  }
+/* Add up the lengths of the levels, at most eight for a uint32_t, and
+   allocate all of them at the last one. On the way back set up each
+   level, adding the counts of any entries the old tree had. */
+RWS_TAKES(e, kinds) RWS_REQUIRES(kinds <= room && shift < 32 && shift % NODE_SHIFT == 0)
+RWS_REQUIRES(first <= SIZE_MAX / sizeof(uint32_t))
+RWS_ENSURES(result >= first && result <= space->room && result <= SIZE_MAX / sizeof(uint32_t))
+static size_t start_tree(
+  tree_space* space,
+  size_t first,
+  uint32_t room,
+  unsigned shift,
+  const entry* e,
+  uint32_t kinds
+) {
+  size_t size = level_size(room, shift);
+  size_t end = first + size;
+  if (end < first || end > SIZE_MAX / sizeof(uint32_t))
+    rws_no_memory("rws: cannot allocate a context model");
+  if (shift != 0)
+    end = start_tree(space, end, room, shift - NODE_SHIFT, e, kinds);
+  else
+    space->data = grow(space->data, &space->room, end, sizeof(uint32_t));
+
+  RWS_BOUND(space->room >= first + size);
+  uint32_t* tree = space->data + first;
+  start_level(tree, size, UINT32_C(1) << shift);
+  for (uint32_t j = 0; j < kinds; j++)
+    node_add_many(tree, j >> shift, e[j].count - 1 RWS_GHOST(, size / NODE));
+  return end;
 }
 
 RWS_TAKES(node, nodes * NODE) RWS_REQUIRES(j / NODE < nodes)
@@ -823,9 +821,7 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
 
   h->plain = grow(h->plain, &h->plain_room, (size_t) alphabet + 1, sizeof(uint32_t));
   memset(h->plain, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
-  size_t size = tree_size(alphabet);
-  h->plain_tree = grow(h->plain_tree, &h->plain_tree_room, size, sizeof(uint32_t));
-  start_tree(h->plain_tree, alphabet);
+  start_tree(&h->plain_tree, 0, alphabet, top_shift(alphabet), NULL, 0);
 }
 
 /* The index of a new context, or UINT32_MAX if there is no room for it. */
@@ -872,7 +868,8 @@ static uint64_t member_key(const rws_contexts* h, const context* c, uint32_t sym
 
 /* Where 'c' has 'symbol', or c->kinds if it has not seen it. */
 RWS_REQUIRES(c->at + c->kinds <= h->entries_room)
-RWS_STEADY(c) RWS_PRESERVES(h, n_entries) RWS_PRESERVES(c, tree) RWS_RETURNS_AT_MOST(c->kinds)
+RWS_STEADY(c) RWS_PRESERVES(c, tree) RWS_RETURNS_AT_MOST(c->kinds)
+RWS_PRESERVES(h, n_entries) RWS_PRESERVES(h, trees.room)
 static uint32_t position(rws_contexts* h, const context* c, uint32_t symbol)
 {
   const entry* e = h->entries + c->at;
@@ -893,7 +890,7 @@ RWS_REQUIRES(c->at + c->kinds <= h->entries_room && j < c->kinds && c->kinds <= 
 static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
 {
   if (c->tree)
-    return tree_before(h->trees + c->tree - 1, c->room, j);
+    return tree_before(h->trees.data + c->tree - 1, c->room, j);
 
   const entry* e = h->entries + c->at;
   uint64_t sum = 0;
@@ -909,7 +906,7 @@ RWS_ENSURES(result < c->kinds)
 static uint32_t covering(const rws_contexts* h, const context* c, uint64_t q, uint64_t* start)
 {
   if (c->tree) {
-    uint32_t found = tree_find(h->trees + c->tree - 1, c->room, q, start);
+    uint32_t found = tree_find(h->trees.data + c->tree - 1, c->room, q, start);
     RWS_TRUSTED_BOUND(found < c->kinds, "q is below the total over the first c->kinds entries of the tree");
     return found;
   }
@@ -973,20 +970,14 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
     return;
 
   /* a tree over the new room, and the entries it now covers */
-  size_t size = tree_size(room);
-  h->trees = grow(h->trees, &h->trees_room, h->n_trees + size, sizeof(uint32_t));
-  uint32_t* tree = h->trees + h->n_trees;
   c->tree = (uint32_t) h->n_trees + 1;
-  h->n_trees += size;
-  start_tree(tree, room);
-  for (uint32_t j = 0; j < kinds; j++)
-    tree_add_many(tree, room, j, e[j].count - 1);
+  h->n_trees = start_tree(&h->trees, h->n_trees, room, top_shift(room), e, kinds);
 }
 
 /* One more of entry 'j' of 'c', which is c->kinds for a number it has not seen. */
 RWS_REQUIRES(c->kinds <= c->room && c->room <= UINT32_MAX / 2 && j <= c->kinds)
 RWS_REQUIRES(c->at + c->room <= h->n_entries && h->n_entries <= h->entries_room)
-RWS_REQUIRES(h->n_entries <= UINT32_MAX && c->tree <= h->trees_room)
+RWS_REQUIRES(h->n_entries <= UINT32_MAX && c->tree <= h->trees.room)
 static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_t symbol, bool members, bool trees)
 {
   if (j == c->kinds) {
@@ -1004,7 +995,7 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
   h->entries[c->at + j].count++;
   c->n++;
   if (c->tree)
-    tree_add(h->trees + c->tree - 1, c->room, j RWS_GHOST(, h->trees_room - (c->tree - 1)));
+    tree_add(h->trees.data + c->tree - 1, c->room, j RWS_GHOST(, h->trees.room - (c->tree - 1)));
 }
 
 /* ---- the range coder ---- */
@@ -1420,11 +1411,11 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
           /* The most frequent number can be that of half the rows. Looking
              there first spares those the division and the nodes, each of
              which waits for the one before. */
-          uint64_t start = tree_before(h->plain_tree, alphabet, most);
+          uint64_t start = tree_before(h->plain_tree.data, alphabet, most);
           if (c->code - weight * start * unit < weight * plain[most] * unit)
             symbol = most;
           else
-            symbol = tree_find(h->plain_tree, alphabet, beyond ? plain_n - 1 : (c->code / unit) >> shift, &start);
+            symbol = tree_find(h->plain_tree.data, alphabet, beyond ? plain_n - 1 : (c->code / unit) >> shift, &start);
           RWS_TRUSTED_BOUND(symbol < alphabet, "the count sought is below the sum for the used symbols");
           narrow_by(h, c, mode, weight * start, weight * plain[symbol], unit);
           level = 0;
@@ -1433,7 +1424,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
         narrow(h, c, mode, counted, escape, total);
         level = -1;
       } else {
-        uint64_t start = mode == COUNT ? 0 : tree_before(h->plain_tree, alphabet, symbol);
+        uint64_t start = mode == COUNT ? 0 : tree_before(h->plain_tree.data, alphabet, symbol);
         narrow(h, c, mode, weight * start, weight * plain[symbol], total);
         level = 0;
       }
@@ -1451,7 +1442,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
         continue;
       RWS_TRUSTED_BOUND(
         x->kinds <= x->room && (size_t) x->at + x->room <= h->n_entries &&
-        h->n_entries <= h->entries_room && x->tree <= h->trees_room,
+        h->n_entries <= h->entries_room && x->tree <= h->trees.room,
         "make_room() reserves each context's slice before count() adds a kind"
       );
       RWS_TRUSTED_BOUND(
@@ -1471,7 +1462,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       if (mode == DECODE && plain[symbol] > plain[most])
         last.most = symbol;
       if (trees && seen != 0)
-        tree_add(h->plain_tree, alphabet, symbol RWS_GHOST(, h->plain_tree_room));
+        tree_add(h->plain_tree.data, alphabet, symbol RWS_GHOST(, h->plain_tree.room));
     }
 
     if (mode == DECODE)
@@ -2247,19 +2238,19 @@ static size_t header_size(const plan* p)
 static void release_model(rws_contexts* h)
 {
   size_t bytes = h->contexts_room * sizeof(context) + h->entries_room * sizeof(entry) +
-                 h->trees_room * sizeof(uint32_t) + (h->lookup.capacity + h->members.capacity) * sizeof(slot);
+                 h->trees.room * sizeof(uint32_t) + (h->lookup.capacity + h->members.capacity) * sizeof(slot);
   if (bytes <= KEPT_MODEL)
     return;
 
   free(h->contexts);
   free(h->entries);
-  free(h->trees);
+  free(h->trees.data);
   free_table(&h->lookup);
   free_table(&h->members);
   h->contexts = NULL;
   h->entries = NULL;
-  h->trees = NULL;
-  h->contexts_room = h->entries_room = h->trees_room = 0;
+  h->trees.data = NULL;
+  h->contexts_room = h->entries_room = h->trees.room = 0;
   h->lookup = (table64) { 0 };
   h->members = (table64) { 0 };
 }
