@@ -190,7 +190,7 @@ impl Body<'_> {
                 let Some((kind, text)) = note.split_once(':') else {
                     continue;
                 };
-                if !matches!(kind, "requires" | "takes" | "below") {
+                if !matches!(kind, "requires" | "takes" | "below" | "range") {
                     continue;
                 }
                 // Several functions of one type mostly take the same.
@@ -385,6 +385,9 @@ impl Body<'_> {
                     self.claim(&so, "says what may not be so, and so reaches");
                 }
                 return Ok(());
+            }
+            "rws_checked_at" => {
+                return self.checked_at(pointers[0].1, last(args[1]), last(args[2]));
             }
             "rws_each_below" => {
                 let kept = beside(

@@ -125,6 +125,15 @@
    must preserve the caller's bound. RWS_TAKES gives the length separately. */
 # define RWS_TAKES_BELOW(p, n) RWS_BOUNDS_NOTE("below:" #p "=" RWS_BOUNDS_TEXT(n))
 
+/* For a read-only integer parameter with RWS_TAKES(p, length).
+   The caller checks one element at a time, starting at zero. When valid
+   is true, this element and all earlier ones must be in [base, base+n).
+   A helper may read a prefix of the elements checked so far. */
+# define RWS_CHECKS_RANGE(p, base, n) RWS_BOUNDS_NOTE("checking:" #p "=" #base ":" RWS_BOUNDS_TEXT(n))
+# define RWS_TAKES_RANGE(p, base, n) RWS_BOUNDS_NOTE("range:" #p "=" #base ":" RWS_BOUNDS_TEXT(n))
+void rws_checked_at(const void* p, size_t i, _Bool valid);
+# define RWS_CHECKED_AT(p, i, valid) rws_checked_at(p, i, valid)
+
 /* A local array or a pointer set once. Each element written through it
    is less than this, and so is each that is read. */
 void rws_each_below(const void* p, size_t n, size_t width);
@@ -174,6 +183,9 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_ELEMENTS_BELOW(n)
 # define RWS_IDS_BELOW(base, n)
 # define RWS_TAKES_BELOW(p, n)
+# define RWS_CHECKS_RANGE(p, base, n)
+# define RWS_TAKES_RANGE(p, base, n)
+# define RWS_CHECKED_AT(p, i, valid) ((void) 0)
 # define RWS_EACH_BELOW(p, n) ((void) 0)
 # define RWS_TABLE_BOUND(table, i, claim) ((void) 0)
 # define RWS_BOUND(claim) ((void) 0)

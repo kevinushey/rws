@@ -535,6 +535,7 @@ impl<'a> Scan<'a, '_> {
                     | "rws_trusted_bound"
                     | "rws_room"
                     | "rws_each_below"
+                    | "rws_checked_at"
                     | "rws_table_bound"
             ) {
                 return;

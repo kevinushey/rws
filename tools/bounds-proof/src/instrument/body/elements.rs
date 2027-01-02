@@ -14,6 +14,14 @@ pub(super) enum Limit {
     // A local note can be reached conditionally or repeatedly.
     Slot(String),
     Value(String),
+    // The source is checked from left to right. Only a callee with a
+    // proven prefix can use this on a read.
+    Range {
+        pointer: String,
+        base: u64,
+        count: String,
+        checking: bool,
+    },
     // The base may have changed since the address was taken.
     Ids {
         address: String,
@@ -44,6 +52,24 @@ fn below(notes: &Notes) -> impl Iterator<Item = (&str, &str)> {
     notes
         .iter()
         .filter_map(|s| s.strip_prefix("below:")?.split_once('='))
+}
+
+fn ranges<'a>(
+    notes: &'a Notes,
+    prefix: &'a str,
+) -> impl Iterator<Item = (&'a str, &'a str, &'a str)> {
+    notes.iter().filter_map(move |s| {
+        let (param, text) = s.strip_prefix(prefix)?.split_once('=')?;
+        let (base, n) = text.split_once(':')?;
+        Some((param, base, n))
+    })
+}
+
+fn length<'a>(notes: &'a Notes, param: &str) -> Result<&'a str> {
+    let mut sizes = notes::takes(notes).filter(|(p, _)| *p == param);
+    let (_, size) = sizes.next().context("a checked range needs RWS_TAKES")?;
+    ensure!(sizes.next().is_none(), "two lengths for a checked range");
+    Ok(size)
 }
 
 pub(super) fn element_type(width: u64) -> Result<String> {
@@ -108,6 +134,47 @@ impl Body<'_> {
             self.out.push(format!("  {slot} = alloca i64"));
             self.out.push(format!("  store i64 0, ptr {slot}"));
         }
+        let notes = self.notes(self.name);
+        for checking in [true, false] {
+            let prefix = if checking { "checking:" } else { "range:" };
+            for (param, first, n) in ranges(notes, prefix) {
+                let (&r, (_, ty)) = self
+                    .names
+                    .iter()
+                    .find(|(_, p)| p.0 == param)
+                    .with_context(|| format!("unknown parameter {param}"))?;
+                ensure!(ty.constant, "a checked range must be read-only");
+                let kind = element_type(ty.bytes.context("expected an integer pointer")?)?;
+                length(notes, param)?;
+                ensure!(
+                    rx!(r"^\w+$").is_match(n),
+                    "expected an element count or a constant"
+                );
+                let count = self.expression(n, Lookup::Parameters, false)?;
+                let base = first.parse::<u64>()?;
+                ensure!(base <= 1, "expected a zero or one-based range");
+                let limit = Limit::Range {
+                    pointer: r.into(),
+                    base,
+                    count,
+                    checking,
+                };
+                ensure!(
+                    self.elements
+                        .insert(r.into(), Array { kind, limit })
+                        .is_none(),
+                    "duplicate element bound on {param}"
+                );
+                if checking {
+                    let through = beside(r, "through");
+                    let valid = beside(r, "valid");
+                    self.out.push(format!("  {through} = alloca i64"));
+                    self.out.push(format!("  store i64 0, ptr {through}"));
+                    self.out.push(format!("  {valid} = alloca i1"));
+                    self.out.push(format!("  store i1 true, ptr {valid}"));
+                }
+            }
+        }
         for (param, text) in below(self.notes(self.name)) {
             let (&r, (_, ty)) = self
                 .names
@@ -123,6 +190,85 @@ impl Body<'_> {
                 "duplicate element bound on {param}"
             );
         }
+        Ok(())
+    }
+
+    fn in_range(&mut self, kind: &str, raw: &str, base: u64, count: &str) -> String {
+        let relative = self.emit(format!("sub {kind} {raw}, {base}"));
+        let index = self.wide(kind, &relative, false);
+        let fits = self.emit(format!("icmp ult i64 {index}, {count}"));
+        if base == 0 {
+            return fits;
+        }
+        // The subtraction is in element width. A wider count might
+        // include the wrapped result of subtracting one from zero.
+        let nonzero = self.emit(format!("icmp ne {kind} {raw}, 0"));
+        self.emit(format!("and i1 {nonzero}, {fits}"))
+    }
+
+    // The running flag may defer rejecting a whole block until its end.
+    // It cannot become true again if any earlier element failed.
+    pub(super) fn checked_at(&mut self, p: &str, i: &str, valid: &str) -> Result<()> {
+        let pointer = self.same(p);
+        let Some(Array {
+            kind,
+            limit:
+                Limit::Range {
+                    base,
+                    count,
+                    checking: true,
+                    pointer: source,
+                },
+        }) = self.elements.get(&pointer).cloned()
+        else {
+            bail!("expected the array of RWS_CHECKS_RANGE");
+        };
+        ensure!(
+            pointer == source,
+            "expected an unshifted array in RWS_CHECKED_AT"
+        );
+        let through = beside(&pointer, "through");
+        let flag = beside(&pointer, "valid");
+        let before = self.emit(format!("load i64, ptr {through}"));
+        let follows = self.emit(format!("icmp eq i64 {before}, {i}"));
+        self.claim(
+            &follows,
+            "skips an element while checking a range, and so reaches",
+        );
+        let next = self.emit(format!("add i64 {i}, 1"));
+        let width = u64::from(kind[1..].parse::<u32>()? / 8);
+        let [offset, extent] = self.bounds(&pointer);
+        ensure!(offset == "0", "expected a range starting at offset zero");
+        let slots = self.emit(format!("udiv i64 {extent}, {width}"));
+        let inside = self.emit(format!("icmp ult i64 {i}, {slots}"));
+        let present = self.emit(format!("icmp ne ptr {pointer}, null"));
+        let readable = self.emit(format!("and i1 {inside}, {present}"));
+        self.claim(&inside, "checks elements of");
+        // The instrumentation itself reads the element. Guard that load
+        // even in passes where the preceding claim is left out.
+        let addr = self.emit(format!("getelementptr {kind}, ptr {pointer}, i64 {i}"));
+        let safe = self.emit(format!("select i1 {readable}, ptr {addr}, ptr @rws.absent"));
+        let value = self.emit(format!("load {kind}, ptr {safe}, align 1"));
+        let here = if base == 1 && kind != "i64" {
+            // Match the validator's single unsigned comparison even when
+            // its count is passed in a wider type. Saturating at the
+            // largest element value keeps zero out of the accepted set.
+            let max = (1u64 << (width * 8)) - 1;
+            let fits = self.emit(format!("icmp ule i64 {count}, {max}"));
+            let narrow = self.emit(format!("trunc i64 {count} to {kind}"));
+            let top = self.emit(format!("select i1 {fits}, {kind} {narrow}, {kind} -1"));
+            let index = self.emit(format!("sub {kind} {value}, 1"));
+            self.emit(format!("icmp ult {kind} {index}, {top}"))
+        } else {
+            self.in_range(&kind, &value, base, &count)
+        };
+        let here = self.emit(format!("select i1 {present}, i1 {here}, i1 true"));
+        let was = self.emit(format!("load i1, ptr {flag}"));
+        let both = self.emit(format!("and i1 {was}, {here}"));
+        let ok = self.emit(format!("select i1 {valid}, i1 {both}, i1 true"));
+        self.claim(&ok, "accepts an element outside its range, and so reaches");
+        self.out.push(format!("  store i64 {next}, ptr {through}"));
+        self.out.push(format!("  store i1 {valid}, ptr {flag}"));
         Ok(())
     }
 
@@ -308,12 +454,35 @@ impl Body<'_> {
                     .ok()?;
                 (most, Some(moved))
             }
-            Limit::Mixed => return None,
+            Limit::Range { .. } | Limit::Mixed => return None,
         })
     }
 
     pub(super) fn read_element(&mut self, address: &str, kind: &str, value: &str) {
-        if let Some((most, unknown)) = self.limit(address, kind) {
+        if let Some(Array {
+            kind: ty,
+            limit:
+                Limit::Range {
+                    base,
+                    count,
+                    checking: false,
+                    ..
+                },
+        }) = self.elements.get(address)
+        {
+            if ty == kind {
+                let (base, count) = (*base, count.clone());
+                let width = Self::bytes(kind);
+                let [offset, extent] = self.bounds(address);
+                let rem = self.emit(format!("urem i64 {offset}, {width}"));
+                let aligned = self.emit(format!("icmp eq i64 {rem}, 0"));
+                let inside = self.emit(format!("icmp ult i64 {offset}, {extent}"));
+                let whole = self.emit(format!("and i1 {inside}, {aligned}"));
+                let ok = self.in_range(kind, value, base, &count);
+                let guarded = self.emit(format!("select i1 {whole}, i1 {ok}, i1 true"));
+                self.assume(guarded);
+            }
+        } else if let Some((most, unknown)) = self.limit(address, kind) {
             let n = self.wide(kind, value, false);
             let under = self.emit(format!("icmp ult i64 {n}, {most}"));
             let ok = match unknown {
@@ -328,7 +497,7 @@ impl Body<'_> {
         if self
             .elements
             .get(address)
-            .is_some_and(|a| a.limit == Limit::Mixed)
+            .is_some_and(|a| matches!(a.limit, Limit::Mixed | Limit::Range { .. }))
         {
             self.escape();
         } else if let Some((most, _)) = self.limit(address, kind) {
@@ -448,16 +617,65 @@ impl Body<'_> {
             self.zeroed(pointers[0].1, last(args[2]));
         }
         let notes = self.notes(name);
-        if self.elements.is_empty() && below(notes).next().is_none() {
+        if self.elements.is_empty()
+            && below(notes).next().is_none()
+            && ranges(notes, "range:").next().is_none()
+        {
             return Ok(());
         }
-        if name == "rws_each_below"
+        if name == "rws_checked_at"
+            || name == "rws_each_below"
             || name.starts_with("llvm.lifetime.")
             || name.starts_with("llvm.ptr.annotation.")
         {
             return Ok(());
         }
         let mut checked = Set::default();
+        for (param, first, n) in ranges(notes, "range:") {
+            let sig = self
+                .signature(name)
+                .context("missing signature for checked range")?;
+            let (pos, i) = calls::position(sig, param, args.len())?;
+            let ty = &sig.params[pos].1;
+            let ptr = calls::argument_value(args[i]);
+            let kind = element_type(ty.bytes.context("expected an integer pointer")?)?;
+            let length = length(notes, param)?;
+            let lookup = Lookup::Call(sig, args);
+            let mut ok = "false".to_owned();
+            if let Some(Array {
+                kind: actual,
+                limit:
+                    Limit::Range {
+                        pointer,
+                        base,
+                        count,
+                        checking: true,
+                    },
+            }) = self.elements.get(ptr).cloned()
+            {
+                if actual == kind
+                    && ty.constant
+                    && self.same(ptr) == pointer
+                    && base == first.parse::<u64>()?
+                {
+                    let through = beside(&pointer, "through");
+                    let flag = beside(&pointer, "valid");
+                    let checked = self.emit(format!("load i64, ptr {through}"));
+                    let valid = self.emit(format!("load i1, ptr {flag}"));
+                    let need = self.checked_size(length, lookup)?;
+                    let enough = self.emit(format!("icmp uge i64 {checked}, {need}"));
+                    let expected = self.expression(n, lookup, false)?;
+                    let fits = self.emit(format!("icmp ule i64 {count}, {expected}"));
+                    let both = self.emit(format!("and i1 {enough}, {fits}"));
+                    ok = self.emit(format!("and i1 {valid}, {both}"));
+                }
+            }
+            self.claim(
+                &ok,
+                &format!("gives {name}() an unchecked range for '{param}', and so reaches"),
+            );
+            checked.insert(i);
+        }
         for (param, text) in below(notes) {
             let sig = self
                 .signature(name)
@@ -494,6 +712,10 @@ impl Body<'_> {
         }
         for &(i, ptr) in pointers {
             if checked.contains(&i) || !self.elements.contains_key(ptr) {
+                continue;
+            }
+            if matches!(self.elements[ptr].limit, Limit::Range { .. }) {
+                self.escape();
                 continue;
             }
             // Zeroing any of the bytes of an unsigned element cannot
