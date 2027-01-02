@@ -33,6 +33,10 @@ void rws_free_masks(rws_masks* masks)
   }
 }
 
+RWS_CONSTANT(RWS_LGL)
+RWS_CONSTANT(RWS_INT)
+RWS_CONSTANT(RWS_REAL)
+
 static bool eligible(uint8_t kind)
 {
   return kind == RWS_LGL || kind == RWS_INT || kind == RWS_REAL;
@@ -62,6 +66,7 @@ static inline bool missing(const uint8_t* p, unsigned width)
 /* Which of up to 64 elements are missing. Few columns have any. Compilers
    make vector code of both loops, and neither branches on an element, as
    scattered gaps would have every other branch predicted wrong. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(n <= 64) RWS_REQUIRES(width == 4 || width == 8)
 static inline uint64_t missing_word(const uint8_t* data, size_t n, unsigned width)
 {
   unsigned any = 0;
@@ -86,6 +91,7 @@ static inline uint64_t missing_word(const uint8_t* data, size_t n, unsigned widt
 
 /* Each width has a loop of its own, as in rws_gather(). A full word has a
    constant length, for the vector code. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(i < n) RWS_REQUIRES(width == 4 || width == 8)
 static inline uint64_t word_at(const uint8_t* data, size_t i, size_t n, unsigned width)
 {
   if (n - i < 64)
@@ -103,6 +109,10 @@ static unsigned count_bits(uint64_t x)
 
 /* The slot of the mask of 'data', or -1. A mask without one is left in
    'found' for keep_mask(). */
+RWS_TAKES(
+  data,
+  kind < RWS_VALUE(RWS_LGL) || kind > RWS_VALUE(RWS_REAL) ? 0 : kind == RWS_VALUE(RWS_REAL) ? n * 8 : n * 4
+)
 static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t kind)
 {
   if (*cache != NULL)
@@ -166,6 +176,7 @@ static void keep_mask(rws_masks* masks)
 
   memcpy(bits, masks->scratch, bytes);
   *m = masks->found;
+  RWS_TRUSTED_BOUND(m->rows == masks->found.rows, "the mask was just copied from it");
   m->bits = bits;
   masks->found.rows = 0;
   masks->next = (masks->next + 1) % RWS_MASK_SLOTS;
