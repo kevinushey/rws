@@ -62,8 +62,9 @@
 /* Of a function: what it returns is to this many, or is NULL. */
 # define RWS_RETURNS(n) RWS_BOUNDS_NOTE("returns:" RWS_BOUNDS_TEXT(n))
 
-/* Of a function: what it returns is memory that nothing has been put in
-   yet, as an allocator's is. Nothing checks this. */
+/* Of a function: nothing that is in the memory it returns is read, as
+   with an allocator's, or with scratch space that is set again before it
+   is read. Nothing checks this. */
 # define RWS_RETURNS_NEW RWS_BOUNDS_NOTE("new")
 
 /* Of a function returning an unsigned count, including a byte length. */

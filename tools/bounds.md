@@ -225,7 +225,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_PRESERVES(p, field)` | on every normal return, `p->field` has the value it had at entry |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
-| `RWS_RETURNS_NEW` | what the function returns is memory that nothing has been put in, as an allocator's is |
+| `RWS_RETURNS_NEW` | nothing that is in the memory the function returns is read: it is new, or scratch space that is set again before it is read |
 | `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
 | `RWS_ADVANCES_AT_MOST(p, n)` | the unsigned byte distance from `p` to the returned pointer is at most `n`. This gives no storage at the result |
 | `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
