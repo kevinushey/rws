@@ -344,7 +344,10 @@ impl<'a> Body<'a> {
     // that what a caller reads from the same vector is the same.
     fn vector(&mut self, name: &str, of: &Expr, scope: Lookup) -> Result<String> {
         ensure!(
-            matches!(name, "XLENGTH" | "LENGTH" | "Rf_xlength" | "Rf_length"),
+            matches!(
+                name,
+                "XLENGTH" | "LENGTH" | "Rf_xlength" | "Rf_length" | "TYPEOF"
+            ),
             "{name}(), which a note cannot call"
         );
         let Expr::Name(path) = of else {
@@ -378,6 +381,10 @@ impl<'a> Body<'a> {
                 self.emit(format!("inttoptr i64 {at} to ptr"))
             }
         };
+        if name == "TYPEOF" {
+            let kind = self.kind(&format!("ptr {ptr}"));
+            return Ok(self.emit(format!("zext i32 {kind} to i64")));
+        }
         Ok(self.length(&format!("ptr {ptr}")))
     }
 

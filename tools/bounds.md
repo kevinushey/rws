@@ -258,7 +258,12 @@ returned zero.
 
 `XLENGTH(x)` or `LENGTH(x)` in a note is the number of elements of the R
 vector `x`, a parameter or a field: `RWS_TAKES(p, XLENGTH(x))` says that
-`p` has one element for each of `x`, as `INTEGER(x)` does.
+`p` has one element for each of `x`, as `INTEGER(x)` does. `TYPEOF(x)` is
+its type, so that a function can require one: what `DATAPTR_RO(x)` returns
+has elements of the size that the type of `x` gives them, and only a byte
+for each where nothing says which type that is. A test of one type settles
+the size. A claim of one type or another does not, even where both have
+elements of one size: clang does not use it.
 
 A note that cannot be read where it applies stops the function that it is
 read in from being checked: one that names a `double`, or a field of a
@@ -390,7 +395,9 @@ this build, and what comes after a line that is reported.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
-- R's vectors are as long as `XLENGTH()` says each time, and `LENGTH()`
+- R's vectors are as long as `XLENGTH()` says and of the type that
+  `TYPEOF()` says each time. `DATAPTR_RO()` returns for a vector only, which
+  has at least a byte for each element. `LENGTH()`
   returns only for one with no more elements than an `int` holds. A string
   from `CHAR()` has its `LENGTH()` bytes and a zero byte. For ordinary
   vector types `Rf_allocVector()` returns the requested length. This includes

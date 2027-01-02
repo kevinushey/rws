@@ -354,6 +354,7 @@ impl<'a> Module<'a> {
 declare i64 @rws.unknown() nounwind willreturn memory(inaccessiblemem: readwrite)
 declare i1 @rws.maybe() nounwind willreturn memory(inaccessiblemem: readwrite)
 declare i64 @rws.xlength(ptr) memory(none) nounwind willreturn
+declare i32 @rws.typeof(ptr) memory(none) nounwind willreturn
 "#,
         );
         if !out.text.contains("declare void @llvm.assume(") {

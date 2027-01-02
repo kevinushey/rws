@@ -85,6 +85,31 @@ impl Body<'_> {
         })
     }
 
+    pub(super) fn kind(&mut self, arg: &str) -> String {
+        self.emit(format!("call i32 @rws.typeof({arg})"))
+    }
+
+    // How many bytes each element of a vector of R's has, by its type.
+    // Where the type is none of these, there is still a byte for each:
+    // DATAPTR_RO() returns for nothing smaller.
+    fn each(&mut self, arg: &str) -> String {
+        let kind = self.kind(arg);
+        let mut each = "1".to_owned();
+        for (bytes, kinds) in [(4, &[10, 13][..]), (16, &[15]), (8, &[14, 16, 19, 20])] {
+            let mut any = String::new();
+            for k in kinds {
+                let is = self.emit(format!("icmp eq i32 {kind}, {k}"));
+                any = if any.is_empty() {
+                    is
+                } else {
+                    self.emit(format!("or i1 {any}, {is}"))
+                };
+            }
+            each = self.emit(format!("select i1 {any}, i64 {bytes}, i64 {each}"));
+        }
+        each
+    }
+
     pub(super) fn length(&mut self, arg: &str) -> String {
         let n = self.emit(format!("call i64 @rws.xlength({arg})"));
         self.at_most(&n, 1 << 52);
@@ -474,6 +499,11 @@ impl Body<'_> {
             });
             return Ok(());
         }
+        if name == "TYPEOF" && !r.is_empty() && prefix.trim_end().ends_with("i32") {
+            self.out
+                .push(format!("  {r} = call i32 @rws.typeof({})", args[0]));
+            return Ok(());
+        }
         let mut read = Set::default();
         if let Some(sig) = sig {
             for (i, (param, ty)) in sig.params.iter().enumerate() {
@@ -643,6 +673,10 @@ impl Body<'_> {
         let at = if let Some(bytes) = elements(name) {
             let n = self.length(args[0]);
             range(self.times(n, bytes, false))
+        } else if name == "DATAPTR_RO" && args.len() == 1 {
+            let n = self.length(args[0]);
+            let each = self.each(args[0]);
+            range(self.emit(format!("mul nuw i64 {n}, {each}")))
         } else if name == "R_CHAR" && args.len() == 1 {
             // A string of R's ends with a zero byte after its LENGTH() bytes.
             let n = self.length(args[0]);
