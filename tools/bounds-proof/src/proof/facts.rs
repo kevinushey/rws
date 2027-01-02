@@ -245,7 +245,7 @@ impl<'a> Proof<'a> {
             }
         }
         match test {
-            "eq" => vec![self.equal(p[1], &x, &y, depth)],
+            "eq" => self.equals(p[1], &x, &y, depth),
             "ne" => vec![vec![compare("ult", &x, &y)], vec![compare("ugt", &x, &y)]],
             "ult" | "ugt" | "ule" | "uge" => vec![vec![compare(test, &x, &y)]],
             _ => symbolic(),
@@ -268,6 +268,46 @@ impl<'a> Proof<'a> {
         rows
     }
 
+    fn equals(&mut self, r: &'a str, x: &Poly, y: &Poly, depth: usize) -> Ways {
+        let rows = vec![self.equal(r, x, y, depth)];
+        match self.single_bit(r, y, depth) {
+            Some(bit) => cross(&rows, &bit),
+            None => rows,
+        }
+    }
+
+    // What a count of trailing zeros that is k says of the number
+    // counted: it is two to the k where it has one bit set, and a
+    // count of its bits that is not 1 otherwise. Clang tests a width
+    // for 1, 2, 4, ..., 32 in this way. The count of bits is of the
+    // same number wherever the zeros are counted, being made before.
+    fn single_bit(&mut self, r: &'a str, y: &Poly, depth: usize) -> Option<Ways> {
+        let c = self.code;
+        let counted = |text: &'a str, name: &str| -> Option<(u32, &'a str)> {
+            let rest = &text[text.find(name)? + name.len()..];
+            let (bits, rest) = rest.split_once('(')?;
+            let first = crate::ir::split_arguments(&rest[..rest.rfind(')')?]).next()?;
+            let operand = first.rsplit(' ').next().filter(|x| x.starts_with('%'))?;
+            Some((bits.parse().ok()?, operand))
+        };
+        let (bits, x) = counted(c.defs.get(r)?.text, "@llvm.cttz.i")?;
+        let k = y.value()?.as_u32().filter(|k| *k < bits)?;
+        let home = c.home[r];
+        let count = c.defs.iter().find_map(|(&count, op)| {
+            let same = counted(op.text, "@llvm.ctpop.i") == Some((bits, x));
+            (same && c.leads(c.home[count], home)).then_some(count)
+        })?;
+        let one = var(c.atom(count)).offset(-1);
+        let power = self
+            .value(x, bits, depth)
+            .minus(&Poly::constant(Int::pow2(k)));
+        let mut ways = vec![vec![power.clone(), power.neg()]];
+        if !(self.holds(&one, home, depth + 1) && self.holds(&one.neg(), home, depth + 1)) {
+            ways.extend([vec![one.neg().offset(-1)], vec![one.offset(-1)]]);
+        }
+        Some(ways)
+    }
+
     pub(super) fn edge(&mut self, name: &'a str, other: &'a str, depth: usize) -> Ways {
         match &self.code.blocks[name].end {
             End::If(cond, yes, no) if yes != no => {
@@ -284,7 +324,7 @@ impl<'a> Proof<'a> {
                 for (n, to) in cases {
                     if *to == other {
                         let v = Poly::constant(n.clone());
-                        ways.push(self.equal(value, &x, &v, depth));
+                        ways.extend(self.equals(value, &x, &v, depth));
                     }
                 }
                 if other != *default {

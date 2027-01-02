@@ -406,3 +406,13 @@ fn library_regressions() -> Result<()> {
     }
     Ok(())
 }
+
+// A number with one bit set is two to the count of its trailing zeros.
+// The near misses count the zeros of a number of any bits, of another
+// number than the one with one bit, and of a number with two bits.
+#[test]
+fn single_bits() {
+    let asked = FxHashSet::from_iter(1..=5);
+    let left = left_in(include_str!("fixtures/single-bit.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 3, 5]));
+}
