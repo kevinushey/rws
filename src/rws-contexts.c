@@ -625,6 +625,7 @@ static size_t tree_size(uint32_t room)
 }
 
 /* Count one more of entry 'at': one more before each entry after it. */
+RWS_TAKES(node, NODE) RWS_REQUIRES(at < NODE)
 static ALWAYS_INLINE void node_add(uint32_t* node, uint32_t at)
 {
   static const uint32_t after[2 * NODE] = {
@@ -648,6 +649,7 @@ static ALWAYS_INLINE void node_add(uint32_t* node, uint32_t at)
 }
 
 /* The last entry with no more than 'q' before it. The first has none. */
+RWS_TAKES(node, NODE)
 static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 {
 #if defined(__aarch64__)
