@@ -136,6 +136,21 @@ if(CMAKE_NM AND _rws_type STREQUAL "SHARED_LIBRARY" AND NOT WIN32)
   )
 endif()
 
+# The state kept between blocks is private to the library.
+if(NOT BUILD_SHARED_LIBS)
+  add_executable(rws-block-trial block-trial.c)
+  target_include_directories(rws-block-trial PRIVATE "${PROJECT_SOURCE_DIR}/src")
+  target_link_libraries(rws-block-trial PRIVATE rws::rws)
+  # rws-internal.h requires the same floating-point options as the library.
+  if(MSVC)
+    target_compile_options(rws-block-trial PRIVATE /fp:precise)
+  elseif(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    target_compile_options(rws-block-trial PRIVATE -fno-fast-math)
+  endif()
+  add_test(NAME rws-block-trial COMMAND rws-block-trial)
+  rws_test_finds_r_dll(rws-block-trial)
+endif()
+
 # The version is written in four files; see check-versions.cmake.
 add_test(
   NAME rws-versions

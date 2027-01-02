@@ -323,10 +323,17 @@ typedef struct block_trial {
   size_t packed_size;  /* of the packed elements, before that */
   size_t size;         /* of the block as it was written, header and all */
   size_t probe;        /* zero until a block needs it; see probe_block() */
-  unsigned age;        /* the blocks since, none of them tried every way */
+  unsigned age;        /* the blocks since, counted until the trial expires */
   pack_loss lost;      /* kept from one trial to the next */
   plane_trial planes;  /* kept from one trial to the next; see compress_planes() */
 } block_trial;
+
+/* Stop counting as soon as the next block needs a new trial. Otherwise
+   a run of constant blocks can wrap the age used by probe_doubles(). */
+static bool recent_trial(const block_trial* trial)
+{
+  return trial != NULL && trial->age < RWS_TRIAL_INTERVAL - 1;
+}
 
 /* A zero size declines an optional filter. A tie keeps the earlier
    encoding. Pass the previous trial only if a win invalidates it. */
@@ -1888,7 +1895,7 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
   size_t n = search->n;
   unsigned width = search->width;
   const rws_packing* plan = search->plan;
-  bool recent = trial != NULL && trial->age + 1 < RWS_TRIAL_INTERVAL;
+  bool recent = recent_trial(trial);
   bool follow = recent && trial->packed && plan != NULL;
 
   /* Keep this candidate for the full comparison if the trial fails.
@@ -2715,8 +2722,7 @@ static size_t process_block(
     if (passes)
       pass_prefix_run(w, constant.filter == RWS_FILTER_NONE);
 
-    /* a trial is no trial for this block, and is one block older for it */
-    if (trial != NULL)
+    if (recent_trial(trial))
       trial->age++;
     return bytes;
   }
