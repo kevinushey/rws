@@ -2177,38 +2177,12 @@ static SEXP new_cell(uint8_t type)
   }
 }
 
-/* Read one run of cells, keeping the first alive until the caller links it. */
-static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
+RWS_TAKES(types, n) RWS_REQUIRES(n > 0 && n <= R_XLEN_T_MAX)
+static SEXP fill_cells(rws_reader* r, uint8_t tag, uint8_t shape, const uint8_t* types, R_xlen_t n, SEXP* last)
 {
-  if (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4))
-    rws_corrupt("invalid item flags");
-
-  R_xlen_t n = rws_get_count(r, 2);
-  if (n == 0)
-    rws_corrupt("empty pairlist");
-
-  uint8_t shape = rws_get_u8(r);
-  if (shape > RWS_SHAPE_DOTS)
-    rws_corrupt("invalid pairlist shape");
-
-  SEXP types = R_NilValue;
-  if (shape == RWS_SHAPE_MIXED) {
-    types = PROTECT(Rf_allocVector(RAWSXP, n));
-    rws_get_bytes(r, RAW(types), (size_t) n);
-
-    for (R_xlen_t i = 0; i < n; i++) {
-      if (RAW(types)[i] > RWS_SHAPE_DOTS || RAW(types)[i] == RWS_SHAPE_MIXED)
-        rws_corrupt("invalid pairlist shape");
-    }
-  }
-
   /* Register the head before reading its contents, then make later cells
      as their contents are read. A truncated run creates only a short list. */
-  RWS_TRUSTED_BOUND(
-    types == R_NilValue || XLENGTH(types) == n,
-    "'types' is still R_NilValue, which is one object for as long as R runs, or the vector of 'n' bytes made above"
-  );
-  SEXP x = PROTECT(new_cell(types != R_NilValue ? RAW(types)[0] : shape));
+  SEXP x = PROTECT(new_cell(types ? types[0] : shape));
   keep(r, x);
   UNPROTECT(1);
 
@@ -2240,17 +2214,42 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
       read_attributes(r, cell, -1);
     *last = cell;
     if (i + 1 < n) {
-      RWS_TRUSTED_BOUND(
-        types == R_NilValue || XLENGTH(types) == n,
-        "'types' is still R_NilValue, which is one object for as long as R runs, or the vector of 'n' bytes made above"
-      );
-      uint8_t type = types != R_NilValue ? RAW(types)[i + 1] : RWS_SHAPE_LIST;
+      uint8_t type = types ? types[i + 1] : RWS_SHAPE_LIST;
       SEXP next = new_cell(type);
       SETCDR(cell, next);
       cell = next;
     }
   }
-  if (types != R_NilValue)
+  return x;
+}
+
+/* Read one run of cells, keeping the first alive until the caller links it. */
+static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
+{
+  if (tag & (RWS_FLAG_ATTR | RWS_FLAG_S4))
+    rws_corrupt("invalid item flags");
+
+  R_xlen_t n = rws_get_count(r, 2);
+  if (n == 0)
+    rws_corrupt("empty pairlist");
+
+  uint8_t shape = rws_get_u8(r);
+  if (shape > RWS_SHAPE_DOTS)
+    rws_corrupt("invalid pairlist shape");
+
+  uint8_t* types = NULL;
+  if (shape == RWS_SHAPE_MIXED) {
+    types = RAW(PROTECT(Rf_allocVector(RAWSXP, n)));
+    rws_get_bytes(r, types, (size_t) n);
+
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (types[i] > RWS_SHAPE_DOTS || types[i] == RWS_SHAPE_MIXED)
+        rws_corrupt("invalid pairlist shape");
+    }
+  }
+
+  SEXP x = fill_cells(r, tag, shape, types, n, last);
+  if (types)
     UNPROTECT(1);
   return x;
 }
