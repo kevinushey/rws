@@ -557,11 +557,10 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
 RWS_TAKES(data, n * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
 RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
 RWS_REQUIRES(n == rows * (n / rows))
-RWS_RETURNS_AT_MOST(rows)
+RWS_RETURNS_AT_MOST(rows) RWS_TAKES_BELOW(order, rows)
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint8_t* scratch, size_t* sorted)
 {
-  RWS_EACH_BELOW(order, rows);
   size_t distinct = n == rows ? index_column(data, rows, width, order, index, scratch) :
                                 index_matrix(data, n, rows, width, order, index, scratch);
   *sorted = n == rows ? 0 : distinct;
@@ -586,17 +585,12 @@ static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned wi
    every copy is a load and a store. Do not test the width around each
    copy: clang has folded such a test back into the call (#408). */
 RWS_TAKES(out, n * width) RWS_TAKES(source, rows * width) RWS_TAKES(index, n)
+RWS_TAKES_RANGE(index, 0, rows)
 static inline void gather_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
                                 size_t n, unsigned width RWS_GHOST(, size_t rows))
 {
-  for (size_t i = 0; i < n; i++) {
-    RWS_TRUSTED_BOUND(
-      index[i] < rows,
-      "read_map(), rws_read_selection(), rws_read_matrix() and read_symbols() checked the indices. "
-      "A writer uses row numbers"
-    );
+  for (size_t i = 0; i < n; i++)
     memcpy(out + i * width, source + (size_t) index[i] * width, width);
-  }
 }
 
 RWS_TAKES(out, (n - 1) * out_step + width)
@@ -1004,7 +998,8 @@ bool rws_plan_matrix(
   RWS_BOUND(rows <= RWS_MATRIX_MAX_ROWS);
   uint8_t* column = rws_writer_scratch(w, rows * (24 + 2 * sizeof(int)));
   int* order = (int*) (column + rows * 24);
-  int* index = order + rows;
+  RWS_EACH_BELOW(order, rows);
+  int* index = (int*) (column + rows * 28);
   size_t sorted;
   size_t distinct = index_rows(data, n, rows, width, order, index, column, &sorted);
   if (w->stats != NULL)
@@ -1116,15 +1111,48 @@ bool rws_plan_matrix(
   plan->slot = slot;
   plan->added = added;
   plan->column = column;
-  plan->order = order;
   plan->index = slot >= 0 ? remapped : index;
   plan->extra = extra;
   return true;
 }
 
+/* A replayed dictionary may still be remembered. Check its saved
+   order once before applying it to any of the columns. */
+RWS_TAKES(data, n * width) RWS_TAKES(column, rows * 8)
+RWS_TAKES(order, distinct) RWS_CHECKS_RANGE(order, 0, rows)
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
+static void write_columns(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  uint8_t* column,
+  const uint32_t* order,
+  size_t rows,
+  size_t distinct,
+  bool replayed
+) {
+  bool valid = true;
+  for (size_t i = 0; i < distinct; i++) {
+    valid &= order[i] < rows;
+    RWS_CHECKED_AT(order, i, valid);
+  }
+  if (!valid)
+    rws_error("rws: internal error: invalid matrix row order");
+
+  for (size_t j = 0; j < n; j += rows) {
+    rws_gather(column, data + j * width, order, distinct, width RWS_GHOST(, rows));
+    if (!replayed)
+      rws_matrix_blocks(w, column, distinct * width, width);
+  }
+}
+
 void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan)
 {
   size_t rows = plan->rows;
+  size_t distinct = plan->distinct;
+  uint8_t* column = plan->column;
   size_t columns = n / rows;
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_sorted_rows] += plan->sorted;
@@ -1148,19 +1176,18 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   bool replayed = rws_replay_parts(w, data, n * width, rows, 0);
   if (!replayed)
     index_blocks(w, plan->index, rows, true);
-  size_t stored = plan->slot >= 0 ? plan->added : plan->distinct;
+  size_t stored = plan->slot >= 0 ? plan->added : distinct;
   if (plan->slot >= 0) {
     if (plan->added && !replayed)
       rws_matrix_blocks(w, plan->extra, plan->added * width, width);
   } else {
     bool remembers = columns == 1 && w->policy.try_shared_dictionaries;
-    for (size_t j = 0; j < n && (!replayed || remembers); j += rows) {
-      rws_gather(plan->column, data + j * width, (const uint32_t*) plan->order, plan->distinct, width RWS_GHOST(, rows));
-      if (!replayed)
-        rws_matrix_blocks(w, plan->column, plan->distinct * width, width);
+    if (!replayed || remembers) {
+      const uint32_t* order = (const uint32_t*) (column + rows * 24);
+      write_columns(w, data, n, width, column, order, rows, distinct, replayed);
     }
     if (remembers)
-      remember_dictionary(&w->histories, plan->column, plan->distinct, width);
+      remember_dictionary(&w->histories, column, distinct, width);
   }
   rws_forget_parts(w);
 
@@ -1183,6 +1210,58 @@ size_t rws_matrix_shape(rws_reader* r, rws_matrix_dimensions* shape, unsigned wi
   shape->columns = (size_t) nc;
   shape->distinct = (size_t) count;
   return (size_t) (nr * nc);
+}
+
+/* Every column uses the same index into its dictionary. Check all
+   entries of the index before reading any of the columns. */
+RWS_TAKES(index, rows) RWS_CHECKS_RANGE(index, 0, count)
+RWS_TAKES(data, n * width) RWS_TAKES(previous, retained * width)
+RWS_REQUIRES(n == rows * columns && n <= RWS_MATRIX_MAX_BYTES)
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(retained <= RWS_MATRIX_MAX_ROWS && distinct <= rows && rows <= RWS_MATRIX_MAX_ROWS)
+RWS_REQUIRES(count == retained + distinct)
+static void read_columns(
+  rws_reader* r,
+  uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t columns,
+  size_t distinct,
+  uint8_t* previous,
+  size_t retained,
+  bool shared,
+  const uint32_t* index
+  RWS_GHOST(, size_t count)
+) {
+  for (size_t i = 0; i < rows; i++) {
+    if (index[i] >= retained + distinct)
+      rws_corrupt("invalid matrix row index");
+    RWS_CHECKED_AT(index, i, true);
+  }
+
+  uint8_t* column = previous;
+  if (distinct) {
+    SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, (retained + distinct) * width));
+    column = RAW(scratch);
+    if (shared)
+      memcpy(column, previous, retained * width);
+  } else {
+    PROTECT(R_NilValue);
+  }
+  RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
+  for (size_t k = 0, j = 0; k < columns; k++, j += rows) {
+    RWS_BOUND(j == k * rows);
+    RWS_BOUND(j + rows <= n);
+    if (distinct)
+      rws_get_bytes(r, column + retained * width, distinct * width);
+    rws_gather(data + j * width, column, index, rows, width RWS_GHOST(, retained + distinct));
+    r->unpolled += (rows - distinct) * width;
+    rws_reader_poll(r);
+  }
+  if (!shared && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))
+    remember_dictionary(&r->histories, column, distinct, width);
+  UNPROTECT(1);
 }
 
 void rws_read_matrix(
@@ -1211,34 +1290,20 @@ void rws_read_matrix(
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, rows));
   int* index = INTEGER(numbers);
   rws_get_bytes(r, index, rows * 4);
-  for (size_t i = 0; i < rows; i++)
-    if ((unsigned) index[i] >= retained + distinct)
-      rws_corrupt("invalid matrix row index");
-
-  uint8_t* column = previous;
-  if (distinct) {
-    SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, (retained + distinct) * width));
-    column = RAW(scratch);
-    if (shared)
-      memcpy(column, previous, retained * width);
-  } else {
-    PROTECT(R_NilValue);
-  }
-  RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
-  for (size_t k = 0, j = 0; k < columns; k++, j += rows) {
-    RWS_BOUND(j == k * rows);
-    RWS_BOUND(j + rows <= n);
-    if (distinct)
-      rws_get_bytes(r, column + retained * width, distinct * width);
-    rws_gather(data + j * width, column, (const uint32_t*) index, rows, width RWS_GHOST(, retained + distinct));
-    r->unpolled += (rows - distinct) * width;
-    rws_reader_poll(r);
-  }
-  if (!shared && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES)) {
-    RWS_TRUSTED("without a base, 'column' is in the vector 'scratch'");
-    remember_dictionary(&r->histories, column, distinct, width);
-  }
-  UNPROTECT(2);
+  read_columns(
+    r,
+    data,
+    n,
+    width,
+    rows,
+    columns,
+    distinct,
+    previous,
+    retained,
+    shared,
+    (const uint32_t*) index RWS_GHOST(, retained + distinct)
+  );
+  UNPROTECT(1);
 }
 
 /* Compare the proposed transpose or reconstruct it in the final vector.

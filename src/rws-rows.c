@@ -1061,53 +1061,109 @@ size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selecti
   return (size_t) (lines * across);
 }
 
+RWS_TAKES(data, lines * across * width) RWS_TAKES(source, source_lines * across * width)
+RWS_TAKES(index, lines) RWS_TAKES_RANGE(index, 0, source_lines)
+RWS_REQUIRES(lines <= source_lines && source_lines <= RWS_SELECTION_MAX_LINES)
+RWS_REQUIRES(across <= RWS_DERIVED_BUDGET / 4 && (width == 4 || width == 8))
+static void gather_rows(
+  uint8_t* data,
+  const uint8_t* source,
+  const uint32_t* index,
+  size_t lines,
+  size_t source_lines,
+  size_t across,
+  unsigned width
+) {
+  for (size_t j = 0; j < across; j++) {
+    rws_gather(data + j * lines * width, source + j * source_lines * width, index, lines, width RWS_GHOST(, source_lines));
+  }
+}
+
+/* A selected column goes straight to its place as its index is
+   checked. A row needs the index again for each column. */
+RWS_TAKES(data, lines * across * width) RWS_TAKES(source, source_lines * across * width)
+RWS_TAKES(index, lines) RWS_CHECKS_RANGE(index, 0, source_lines)
+RWS_REQUIRES(lines <= source_lines && source_lines <= RWS_SELECTION_MAX_LINES)
+RWS_REQUIRES(across <= RWS_DERIVED_BUDGET / 4 && (width == 4 || width == 8))
+static void select_lines(
+  uint8_t* data,
+  const uint8_t* source,
+  const uint32_t* index,
+  size_t lines,
+  size_t source_lines,
+  size_t across,
+  unsigned width,
+  bool columns
+) {
+  size_t bytes = across * width;
+  for (size_t i = 0; i < lines; i++) {
+    size_t line = index[i];
+    if (line >= source_lines)
+      rws_corrupt("invalid matrix selection index");
+    RWS_CHECKED_AT(index, i, true);
+    if (columns)
+      memcpy(data + i * bytes, source + line * bytes, bytes);
+  }
+  if (!columns)
+    gather_rows(data, source, index, lines, source_lines, across, width);
+}
+
+RWS_TAKES(data, lines * across * width) RWS_TAKES(source, source_lines * across * width)
+RWS_TAKES(index, lines) RWS_TAKES_BELOW(index, source_lines)
+RWS_REQUIRES(lines <= source_lines && source_lines <= RWS_SELECTION_MAX_LINES)
+RWS_REQUIRES(across <= RWS_DERIVED_BUDGET / 4 && (width == 4 || width == 8))
+static void select_bitmap(
+  rws_reader* r,
+  uint8_t* data,
+  const uint8_t* source,
+  uint32_t* index,
+  size_t lines,
+  size_t source_lines,
+  size_t across,
+  unsigned width,
+  bool columns
+) {
+  size_t bytes = across * width;
+  size_t size = (source_lines + 7) / 8;
+  SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) size));
+  const uint8_t* bits = RAW(mask);
+  RWS_BOUND(size <= (RWS_SELECTION_MAX_LINES + 7) / 8);
+  rws_get_bytes(r, RAW(mask), size);
+  size_t count = 0;
+  for (size_t i = 0; i < size * 8; i++) {
+    if (bits[i / 8] & (1u << (i % 8))) {
+      if (i >= source_lines || count >= lines)
+        rws_corrupt("invalid matrix selection bitmap");
+      if (!columns)
+        index[count] = (uint32_t) i;
+      else
+        memcpy(data + count * bytes, source + i * bytes, bytes);
+      count++;
+    }
+  }
+  if (count != lines)
+    rws_corrupt("invalid matrix selection bitmap");
+  if (!columns)
+    gather_rows(data, source, index, lines, source_lines, across, width);
+  UNPROTECT(1);
+}
+
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width)
 {
   size_t lines = selection->lines, source_lines = selection->source_lines, across = selection->across;
   const uint8_t* source = selection->source;
 
-  /* A selected column goes straight to its place as its index is
-     checked. A row needs the index again for each column. */
   bool columns = selection->mode & BY_COLUMNS;
   bool bitmap = (selection->mode & ~BY_COLUMNS) == BITMAP;
-  size_t bytes = across * width;
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) lines));
-  uint32_t* index = (uint32_t*) INTEGER(numbers);
   if (bitmap) {
-    size_t size = (source_lines + 7) / 8;
-    SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) size));
-    const uint8_t* bits = RAW(mask);
-    RWS_BOUND(size <= (RWS_SELECTION_MAX_LINES + 7) / 8);
-    rws_get_bytes(r, RAW(mask), size);
-    size_t count = 0;
-    for (size_t i = 0; i < size * 8; i++) {
-      if (bits[i / 8] & (1u << (i % 8))) {
-        if (i >= source_lines || count >= lines)
-          rws_corrupt("invalid matrix selection bitmap");
-        if (!columns)
-          index[count] = (uint32_t) i;
-        else
-          memcpy(data + count * bytes, source + i * bytes, bytes);
-        count++;
-      }
-    }
-    if (count != lines)
-      rws_corrupt("invalid matrix selection bitmap");
-    UNPROTECT(1);
+    uint32_t* index = (uint32_t*) INTEGER(numbers);
+    RWS_EACH_BELOW(index, source_lines);
+    select_bitmap(r, data, source, index, lines, source_lines, across, width, columns);
   } else {
+    uint32_t* index = (uint32_t*) INTEGER(numbers);
     rws_get_bytes(r, index, lines * 4);
-    for (size_t i = 0; i < lines; i++) {
-      size_t line = index[i];
-      if (line >= source_lines)
-        rws_corrupt("invalid matrix selection index");
-      if (columns)
-        memcpy(data + i * bytes, source + line * bytes, bytes);
-    }
-  }
-  if (!columns) {
-    for (size_t j = 0; j < across; j++) {
-      rws_gather(data + j * lines * width, source + j * source_lines * width, index, lines, width RWS_GHOST(, source_lines));
-    }
+    select_lines(data, source, index, lines, source_lines, across, width, columns);
   }
   UNPROTECT(1);
 

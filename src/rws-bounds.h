@@ -128,7 +128,8 @@
 /* For a read-only integer parameter with RWS_TAKES(p, length).
    The caller checks one element at a time, starting at zero. When valid
    is true, this element and all earlier ones must be in [base, base+n).
-   A helper may read a prefix of the elements checked so far. */
+   A helper may read and forward a prefix of the elements checked so far.
+   For base zero a bound on all the elements suffices as well. */
 # define RWS_CHECKS_RANGE(p, base, n) RWS_BOUNDS_NOTE("checking:" #p "=" #base ":" RWS_BOUNDS_TEXT(n))
 # define RWS_TAKES_RANGE(p, base, n) RWS_BOUNDS_NOTE("range:" #p "=" #base ":" RWS_BOUNDS_TEXT(n))
 void rws_checked_at(const void* p, size_t i, _Bool valid);

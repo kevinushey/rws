@@ -2022,8 +2022,7 @@ typedef struct rws_matrix_plan {
   size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
-  uint8_t* column RWS_HAS(rows * 24);
-  const int* order RWS_HAS(rows);
+  uint8_t* column RWS_HAS(rows * 28); /* scratch, followed by the dictionary row numbers */
   const int* index RWS_HAS(rows);
   const uint8_t* extra;
 } rws_matrix_plan;
