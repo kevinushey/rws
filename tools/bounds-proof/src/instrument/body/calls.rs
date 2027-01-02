@@ -742,8 +742,14 @@ impl Body<'_> {
         // grow(&w->buffer, &w->capacity, ...) can change those fields
         // even though it never receives w itself.
         let mut borrowed = Set::default();
+        let mut lent = vec![];
         for &(_, ptr) in pointers {
             if let Some((base, ty, index)) = self.field_of(&self.same(ptr)) {
+                if let Ok(kind) = self.member(&ty, index) {
+                    if kind == "ptr" || rx!(r"^i(8|16|32|64)$").is_match(kind) {
+                        lent.push((kind, ptr));
+                    }
+                }
                 borrowed.insert((self.same(&base), ty, index));
             }
         }
@@ -810,6 +816,21 @@ impl Body<'_> {
                         saved.push(format!("  store {kind} {before}, ptr {address}"));
                     }
                 }
+            }
+        }
+        // Storing back what the call cannot have changed changes nothing.
+        // Clang cannot tell that of a field that the call was lent and has
+        // set, where it cannot tell the two structs apart: say so.
+        if !saved.is_empty() {
+            lent.sort();
+            lent.dedup();
+            for (kind, ptr) in lent {
+                self.count += 3;
+                let [set, now, same] = [2, 1, 0].map(|i| format!("%rws.v.{}", self.count - i));
+                saved.insert(0, format!("  {set} = load {kind}, ptr {ptr}"));
+                saved.push(format!("  {now} = load {kind}, ptr {ptr}"));
+                saved.push(format!("  {same} = icmp eq {kind} {now}, {set}"));
+                saved.push(format!("  call void @llvm.assume(i1 {same})"));
             }
         }
         Ok(saved)
