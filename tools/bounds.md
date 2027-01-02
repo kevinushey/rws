@@ -436,6 +436,14 @@ stores through the pointer and uses that could let the array change.
 The [aliasing assumptions](#what-it-takes-for-granted) for arrays
 with element bounds apply here too.
 
+A helper with `RWS_TAKES_RANGE` can pass on the same pointer for as
+many elements as it received, or fewer. The base and element width
+must match. A zero-based range can also come from an upper bound on
+every element, such as `RWS_ELEMENTS_BELOW(source_rows)` on a saved
+row map. In both cases the upper bound must be no larger than the
+one the next helper accepts. This lets `rws_gather()` pass a checked
+index on to `gather_width()` without another test in the copy loop.
+
 A Boolean or a pointer can select when a requirement applies. For
 example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
 only a full block can have a trial. A caller passing `NULL` can supply
@@ -641,13 +649,13 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--jobs 1 --seconds 10 --stats`, Apple clang 21
-settles 18,843 of the library's 21,120 checks. The prover settles another
-1,746, leaving 531 open. Of those, 39 concern memory of unknown size.
-With `--audit` another 213 checks open, leaving 744 open in all
-(96.48% proved).
+settles 18,930 of the library's 21,227 checks. The prover settles another
+1,769, leaving 528 open. Of those, 39 concern memory of unknown size.
+With `--audit`, 212 more checks remain conditional, bringing the
+total to 740 open checks (96.51% proved).
 
-The reader and decoders account for **7,225 checks**. Apple clang 21
-leaves 785 of them to the prover and Homebrew clang 23.1.8 leaves 770.
+The reader and decoders account for **7,315 checks**. Apple clang 21
+leaves 807 of them to the prover and Homebrew clang 23.1.8 leaves 792.
 Both runs finish with **zero open checks and zero conditional checks**
 under the assumptions below. To repeat the audit from `tools/bounds-proof`,
 start at all four reader entry points.
@@ -681,24 +689,24 @@ at the calls to the decoders. For example, the caller of the matrix
 decoder must supply enough bytes for the declared element count and
 width. The decoder in turn checks its offsets within that buffer.
 
-The library has 103 uses of `RWS_TRUSTED_BOUND()` in 15 C sources.
-Of these, 33 describe the space available through a pointer and 70
-describe values. There are 23 in `rws-read.c`. These counts include each
+The library has 93 uses of `RWS_TRUSTED_BOUND()` in 14 C sources.
+Of these, 28 describe the space available through a pointer and 65
+describe values. There are 18 in `rws-read.c`. These counts include each
 macro definition once. The copy header also has the shared
 `RWS_TRUSTED_PREFIX()` note. The audit takes these claims as given.
 
 The first reader audit with no open checks used 215 trusted bounds.
 Of the 109 added or changed in that work, three were redundant. The
-table tracks the other 106 by the main fact each needs. Another 21
+table tracks the other 106 by the main fact each needs. Another 24
 assumptions predate that audit and have also been removed.
 
 | What needs proving | Initially | Removed | Remaining |
 |---|---:|---:|---:|
 | Function contracts and state across calls | 39 | 39 | 0 |
-| Pointer extents | 18 | 15 | 3 |
-| Loop invariants, indices and arithmetic | 26 | 22 | 4 |
+| Pointer extents | 18 | 18 | 0 |
+| Loop invariants, indices and arithmetic | 26 | 26 | 0 |
 | Context model and trees | 23 | 12 | 11 |
-| Total | 106 | 88 | 18 |
+| Total | 106 | 95 | 11 |
 
 In `read_atomic()` each layout now reads its dimensions, allocates its
 vector and calls its decoder in the same branch. For example,
@@ -722,14 +730,22 @@ the context tree. In particular, `tree_node()` checks the backing
 allocation before forming the pointer. Omitting a check like this
 would require a separate proof for the build that omits it.
 
-The remaining three pointer extents concern the string table directory,
-its pages and the end pointer returned by `strtoull()`. The four loop
-assumptions concern the dense prefix of a missingness mask, the indices
-in `gather_width()` and the scalars and lookup values of successive QR
-columns. The context model still relies on the counts that determine
-which symbols a search can return and where each context has entries.
+The first page of the string table can be short. Once a second page
+is needed, every page has 4,096 entries and the table records how
+many pages the directory can hold. A persistent name is valid only
+if `strtoull()` consumes at least one character and stops at the
+known end of the string. The reader never dereferences the end pointer.
 
-The table covers the whole library with Apple clang 21. The last
+The QR reader checks each column's share of the lookup values and
+scalars against the space left in their vectors. When expanding a
+missingness mask backwards, the reader stops copying dense values
+as soon as it has used them all and fills any leading gaps.
+
+All 11 remaining assumptions in the table concern the context model.
+They include the counts that determine which symbols a search can
+return and the space reserved for each context's entries.
+
+The following table covers the whole library with Apple clang 21. The last
 column includes conditional checks. All remaining open checks are
 outside the reader paths. For instance, the checker verifies the loops
 in `rws_polynomial_contrasts()` against the level count and the sizes
@@ -742,7 +758,7 @@ call in `find_polynomial()` on the writer side.
 | `rws-columns.c` | 488 | 9 | 9 |
 | `rws-compat.c` | 304 | 5 | 6 |
 | `rws-compress.c` | 2,019 | 43 | 50 |
-| `rws-contexts.c` | 1,906 | 71 | 91 |
+| `rws-contexts.c` | 1,923 | 68 | 87 |
 | `rws-decompress.c` | 446 | 0 | 0 |
 | `rws-derived.c` | 952 | 37 | 40 |
 | `rws-digits.c` | 64 | 3 | 3 |
@@ -754,20 +770,20 @@ call in `find_polynomial()` on the writer side.
 | `rws-history.c` | 202 | 0 | 0 |
 | `rws-io.c` | 1,037 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 |
-| `rws-masks.c` | 183 | 3 | 3 |
-| `rws-matrix.c` | 596 | 34 | 39 |
+| `rws-masks.c` | 187 | 3 | 3 |
+| `rws-matrix.c` | 616 | 34 | 39 |
 | `rws-policy.c` | 82 | 0 | 0 |
 | `rws-predict.c` | 713 | 12 | 21 |
 | `rws-predictions.c` | 531 | 10 | 12 |
 | `rws-product.c` | 311 | 14 | 16 |
 | `rws-qr.c` | 2,465 | 58 | 124 |
-| `rws-read.c` | 1,929 | 0 | 0 |
-| `rws-rows.c` | 578 | 40 | 46 |
+| `rws-read.c` | 1,962 | 0 | 0 |
+| `rws-rows.c` | 610 | 40 | 46 |
 | `rws-table.c` | 45 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 |
 | `rws-timestamps.c` | 73 | 0 | 0 |
 | `rws-wrappers.c` | 192 | 0 | 0 |
-| `rws-write.c` | 3,560 | 153 | 228 |
+| `rws-write.c` | 3,561 | 153 | 228 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
