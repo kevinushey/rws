@@ -1177,18 +1177,20 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
 
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct)
 {
-  const rws_column_dictionary* base = NULL;
-  if (distinct == 0) {
+  bool shared = distinct == 0;
+  uint8_t* previous = NULL;
+  size_t retained = 0;
+  if (shared) {
     unsigned slot = rws_get_u8(r);
     if (slot >= RWS_DICTIONARY_SLOTS || r->histories.dictionaries[slot].width != width)
       rws_corrupt("invalid dictionary reference");
-    base = &r->histories.dictionaries[slot];
+    previous = r->histories.dictionaries[slot].values;
+    retained = r->histories.dictionaries[slot].count;
     uint64_t added = rws_get_varint(r);
     if (added > rows)
       rws_corrupt("invalid dictionary extension");
     distinct = (size_t) added;
   }
-  size_t retained = base ? base->count : 0;
   SEXP numbers = PROTECT(Rf_allocVector(INTSXP, rows));
   int* index = INTEGER(numbers);
   rws_get_bytes(r, index, rows * 4);
@@ -1196,20 +1198,16 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     if ((unsigned) index[i] >= retained + distinct)
       rws_corrupt("invalid matrix row index");
 
-  SEXP scratch = PROTECT(distinct ? Rf_allocVector(RAWSXP, (retained + distinct) * width) : R_NilValue);
-  uint8_t* column = distinct ? RAW(scratch) : base->values;
-  RWS_TRUSTED_BOUND(
-    RWS_ROOM(column) >= retained * width + distinct * width,
-    "column is scratch of exactly that size or all the values of the base dictionary when distinct is zero"
-  );
-  RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
-  if (base && distinct) {
-    RWS_TRUSTED_BOUND(
-      base->count == retained && base->width == width,
-      "reading bytes and making vectors leaves the dictionaries as they are"
-    );
-    memcpy(column, base->values, retained * width);
+  uint8_t* column = previous;
+  if (distinct) {
+    SEXP scratch = PROTECT(Rf_allocVector(RAWSXP, (retained + distinct) * width));
+    column = RAW(scratch);
+    if (shared)
+      memcpy(column, previous, retained * width);
+  } else {
+    PROTECT(R_NilValue);
   }
+  RWS_BOUND(RWS_ROOM(column) >= (retained + distinct) * width);
   RWS_GHOST(size_t at = 0;)
   for (size_t j = 0; j < n; j += rows RWS_GHOST(, at++)) {
     RWS_BOUND(j == at * rows);
@@ -1222,7 +1220,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }
-  if (!base && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES)) {
+  if (!shared && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES)) {
     RWS_TRUSTED("without a base, 'column' is in the vector 'scratch'");
     remember_dictionary(&r->histories, column, distinct, width);
   }
